@@ -406,9 +406,8 @@ static void prv_up_click_handler(ClickRecognizerRef recognizer, void *ctx) {
 }
 
 // Advance the select action, shared by the button and the touch screen
-// While counting, what select does follows what the header says: counting down it pauses into
-// edit mode, where the length can be changed; counting up it takes a split, holding the shown
-// time while the stopwatch runs on, because pausing a stopwatch would throw away real time.
+// While stopped it steps through the fields and starts the clock from the last of them; while
+// counting, in either direction, it pauses, with the option to edit.
 static void prv_select_advance(void) {
   // as for up and down: the press ends the wait, and the start it leads to is still credited
   prv_instant_stand_down();

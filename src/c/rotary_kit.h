@@ -30,7 +30,7 @@
 //   click_num: 1-based count of clicks fired in the current drag gesture
 typedef void (*RotaryClickCallback)(int direction, int click_num, void *context);
 
-// Fired on liftoff for any gesture which was neither a swipe nor a center tap (optional).
+// Fired on liftoff for any gesture which was neither a swipe nor a completed hold (optional).
 // Despite the name this is not only reported after a rotation: a gesture which moved on the wheel
 // without reaching a single detent arrives here too, with total_clicks zero.
 //   total_clicks : total click-events fired during this gesture
@@ -90,8 +90,8 @@ typedef struct {
     // --- Geometry ---
     int16_t center_x;           // X pixel of wheel center (default: 130)
     int16_t center_y;           // Y pixel of wheel center (default: 130)
-    int16_t min_radius;         // Dead zone radius in px — touches inside are
-                                //   treated as center taps (default: 40)
+    int16_t min_radius;         // Dead zone radius in px — touches inside do not
+                                //   rotate; one kept still there is a hold (default: 40)
 
     // --- Sensitivity ---
     int16_t degrees_per_click;  // Degrees of arc per rotation detent (default: 30)

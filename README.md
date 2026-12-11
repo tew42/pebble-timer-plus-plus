@@ -53,7 +53,7 @@ The progress ring shades the stretch the masked digits could mean, so it never c
 
 Off by default. Switched on, timers and stopwatches both start from when you opened the app (with no timer or stopwatch to resume) or from when you reset by long-pressing select.
 
-There is a configurable time window of 5s or 10s; if nothing is pressed within that window after app opening, the stopwatch starts itself. If you do press up, down, or select to begin editing the timer, then you've committed to timer mode. The time you spent editing (or waiting) will automatically be accounted for after the stopwatch or timer starts.
+There is a configurable time window of 5s or 10s; if nothing is pressed within that window after app opening, the stopwatch starts itself. If you do press up, down, or select to begin editing the timer, then you've committed to timer mode. The time you spent editing (or waiting) will automatically be accounted for after the stopwatch or timer starts, capped at the length of that window.
 
 ### Colors
 
