@@ -25,9 +25,11 @@
 
 // Persistent storage
 // Version 3 added the instant start window, version 4 a contrast mode, version 5 took it out again
-// and version 6 added the overrun toggle; a mismatch discards what is stored, so the settings come
-// back from the phone on the next launch rather than being read as the wrong shape
+// and version 6 added the overrun toggle. Versions 3 to 5 have this same shape, so they are read;
+// any other mismatch discards what is stored, so the settings come back from the phone on the next
+// launch rather than being read as the wrong shape
 #define PERSIST_SETTINGS_VERSION 6
+#define PERSIST_SETTINGS_VERSION_COMPATIBLE 3
 #define PERSIST_SETTINGS_VERSION_KEY 91742
 #define PERSIST_SETTINGS_KEY 91743
 
@@ -211,8 +213,11 @@ static void prv_persist_store(void) {
 
 // Read the settings from persistent storage, keeping the defaults if none were stored
 static void prv_persist_read(void) {
-  if (persist_read_int(PERSIST_SETTINGS_VERSION_KEY) != PERSIST_SETTINGS_VERSION) {
-    // Nothing of this version is stored. An install from before the overrun toggle keeps the
+  const int32_t version = persist_read_int(PERSIST_SETTINGS_VERSION_KEY);
+  const bool migrating =
+      (version >= PERSIST_SETTINGS_VERSION_COMPATIBLE && version < PERSIST_SETTINGS_VERSION);
+  if (version != PERSIST_SETTINGS_VERSION && !migrating) {
+    // Nothing of a readable version is stored. An install from before the overrun toggle keeps the
     // stopwatch it has always had, and only a fresh one starts with the held alarm; older settings
     // or a stored timer say which this is. The choice is stored at once, because this launch will
     // store a timer of its own when it closes, and a fresh install would look like an old one on
@@ -225,8 +230,13 @@ static void prv_persist_read(void) {
   }
   Settings stored = settings_data;
   persist_read_data(PERSIST_SETTINGS_KEY, &stored, sizeof(stored));
+  // an older version's fourth byte was padding or the old contrast mode, never the toggle; those
+  // installs predate it, so they keep the stopwatch they have always had
+  if (migrating) {
+    stored.overrun_chrono = 1;
+  }
   // validate on the way out as well as the way in, so no stored value can put a coarse update
-  // mode below the floor the static assertions above depend on
+  // mode below its floor
   settings_data.ten_second_above_sec =
       prv_validate(stored.ten_second_above_sec, SETTINGS_TEN_SECOND_MIN_SEC,
                    SETTINGS_TEN_SECOND_MAX_SEC, settings_data.ten_second_above_sec);
@@ -241,6 +251,10 @@ static void prv_persist_read(void) {
   // any 24 bit value names a color; GColorFromHEX quantizes whatever it is handed
   settings_data.timer_rgb = stored.timer_rgb & 0xFFFFFF;
   settings_data.chrono_rgb = stored.chrono_rgb & 0xFFFFFF;
+  // stored under this version at once, so the update is read this way only once
+  if (migrating) {
+    prv_persist_store();
+  }
 }
 
 // Read a tuple as an integer, whichever way the configuration page serialized it
