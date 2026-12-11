@@ -356,9 +356,8 @@ int main(void) {
            "once\n");
   }
 
-  // A blob from before the toggle is not read as this shape: version 5 had the colors where this
-  // version's toggle and padding begin
-  printf("\na blob from before the toggle is discarded:\n");
+  // A blob from version 3 on has this shape and is read; one from before that is discarded
+  printf("\na blob from version 3 on is read, an older one discarded:\n");
   {
     stub_reset();
     settings_initialize(&on_change);
@@ -372,7 +371,7 @@ int main(void) {
     const size_t size = stub_persist_last_size;
     memcpy(blob, stub_persist_last, size);
     settings_terminate();
-    for (int32_t version = 6; version >= 5; version--) {
+    for (int32_t version = 6; version >= 2; version--) {
       stub_reset();
       settings_data.timer_rgb = SETTINGS_TIMER_RGB_DEFAULT;
       stub_persist_stored_int = version;
@@ -380,12 +379,65 @@ int main(void) {
       stub_persist_stored_size = size;
       settings_initialize(&on_change);
       const bool read = (settings_data.timer_rgb == 0xFF0000);
-      CHECK(read == (version == 6), "a version %ld blob was %s", (long)version,
+      CHECK(read == (version >= 3), "a version %ld blob was %s", (long)version,
             read ? "read" : "discarded");
       settings_terminate();
     }
     stub_dict_reset();
-    printf("  ok: stored under version 6 and read back, a version 5 blob discarded\n");
+    printf("  ok: stored under version 6 and read back, versions 3 to 5 read, 2 discarded\n");
+  }
+
+  // An update from versions 3 to 5 keeps what was set, whatever the fourth byte held, and turns
+  // the overrun toggle on, since those installs predate it
+  printf("\nsettings stored by versions 3 to 5 survive the update, with the stopwatch on:\n");
+  {
+    const Settings defaults = {SETTINGS_NEVER, SETTINGS_NEVER, SETTINGS_NEVER, 0,
+                               SETTINGS_TIMER_RGB_DEFAULT, SETTINGS_CHRONO_RGB_DEFAULT};
+    static const uint8_t byte3[] = {0x00, 0xA5};
+    for (int32_t version = 3; version <= 5; version++) {
+      for (unsigned ii = 0; ii < ARRAY_LENGTH(byte3); ii++) {
+        stub_reset();
+        settings_data = defaults;  // what a new process starts with
+        const Settings old = {40, 5, 10, byte3[ii], 0xFF0000, 0x0000FF};
+        stub_persist_keys[stub_persist_key_count++] = PERSIST_SETTINGS_VERSION_KEY;
+        stub_persist_stored_int = version;
+        memcpy(stub_persist_stored, &old, sizeof(old));
+        stub_persist_stored_size = sizeof(old);
+        settings_initialize(&on_change);
+        CHECK(settings_data.ten_second_above_sec == 40 && settings_data.minute_above_min == 5 &&
+                  settings_data.instant_start_sec == 10 && settings_data.timer_rgb == 0xFF0000 &&
+                  settings_data.chrono_rgb == 0x0000FF,
+              "version %ld, byte 3 %02x: the stored settings were not kept", (long)version,
+              byte3[ii]);
+        CHECK(settings_overrun_chrono(), "version %ld, byte 3 %02x: the toggle came up off",
+              (long)version, byte3[ii]);
+        Settings stored;
+        memcpy(&stored, stub_persist_last, sizeof(stored));
+        CHECK(stub_persist_last_int == PERSIST_SETTINGS_VERSION &&
+                  stub_persist_last_size == sizeof(Settings) &&
+                  prv_settings_equal(&stored, &settings_data),
+              "version %ld, byte 3 %02x: not stored under version 6 at once", (long)version,
+              byte3[ii]);
+        settings_terminate();
+      }
+    }
+    // anything older is still discarded, an install which has stored settings keeping the stopwatch
+    stub_reset();
+    settings_data = defaults;
+    const Settings old = {40, 5, 10, 0, 0xFF0000, 0x0000FF};
+    stub_persist_keys[stub_persist_key_count++] = PERSIST_SETTINGS_VERSION_KEY;
+    stub_persist_stored_int = 2;
+    memcpy(stub_persist_stored, &old, sizeof(old));
+    stub_persist_stored_size = sizeof(old);
+    settings_initialize(&on_change);
+    Settings expected = defaults;
+    expected.overrun_chrono = 1;
+    CHECK(prv_settings_equal(&settings_data, &expected), "a version 2 blob was not reset");
+    CHECK(stub_persist_last_int == PERSIST_SETTINGS_VERSION, "version 2: not stored as version 6");
+    settings_terminate();
+    settings_data = defaults;
+    printf("  ok: thresholds, instant start and colors kept, the toggle on, stored as version 6; "
+           "version 2 reset\n");
   }
 
   // Every color the watch could have stored, in both palettes, against the one table the
