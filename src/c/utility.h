@@ -43,16 +43,6 @@ void graphics_fill_rect_grey_light(GContext *ctx, GRect rect);
   } while (0)
 #endif
 
-//! Malloc with failure check
-//! @param size The size of the memory to allocate
-#define MALLOC(size) malloc_check(size, __FILE__, __LINE__)
-
-//! Malloc with failure check
-//! @param size The size of the memory to allocate
-//! @param file The name of the file it is called from
-//! @param line The line number it is called from
-void *malloc_check(size_t size, const char *file, int line);
-
 //! Get current epoch in milliseconds
 //! @return The current epoch time in milliseconds
 uint64_t epoch(void);
