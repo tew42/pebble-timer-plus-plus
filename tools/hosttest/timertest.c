@@ -4,12 +4,10 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
-#include <stdlib.h>
 #include <string.h>
 
 static uint64_t fake_now_ms = 1700000000000ULL;
 uint64_t epoch(void) { return fake_now_ms; }
-void *malloc_check(size_t size, const char *f, int l) { (void)f; (void)l; return malloc(size); }
 extern int vibe_burst_count;
 
 #include "timer.c"

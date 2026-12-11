@@ -15,10 +15,9 @@
 #ifdef PBL_BW
 // The 2x2 dither pattern behind both grays, built on the first call which needs it
 // Lazily, so it is allocated during the first render rather than at init, which is exactly when
-// the heap is least likely to have room -- and aplite has 24k of it for code as well. Everything
-// else here allocates through MALLOC, which halts on failure; these did not check at all and
-// dereferenced whatever they got. Losing the shading is a better answer than losing the app, so
-// a failure draws nothing and is tried again on the next pass.
+// the heap is least likely to have room -- and aplite has 24k of it for code as well. Losing the
+// shading is a better answer than losing the app, so a failure draws nothing and is tried again
+// on the next pass.
 // @param slot Where the bitmap is kept between calls
 // @param both True for the two pixel pattern, false for the one pixel half of it
 // @return The bitmap, or NULL if there was no room for it
@@ -64,21 +63,6 @@ void graphics_fill_rect_grey_light(GContext *ctx, GRect rect) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Convenience Functions
 //
-
-// Malloc with built in pointer check
-// The size is a size_t rather than the uint16_t it used to be. Nothing here allocates anywhere
-// near 64k, but a wrapper whose whole job is to fail loudly should not be the thing which
-// silently truncates a request to size % 65536 and hands back a buffer smaller than it was asked
-// for -- which is a heap overflow written by the safety net.
-void *malloc_check(size_t size, const char *file, int line) {
-  void *ptr = malloc(size);
-  if (ptr == NULL) {
-    APP_LOG(APP_LOG_LEVEL_ERROR, "Invalid pointer: (%s:%d)", file, line);
-    // assert, the same way ASSERT does: a call through a null pointer faults on every target
-    ((void (*)(void))NULL)();
-  }
-  return ptr;
-}
 
 // Release anything allocated lazily above
 void utility_terminate(void) {
