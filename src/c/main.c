@@ -49,6 +49,7 @@ static struct {
   bool peeking;            //< Whether the exact time is being shown at the user's asking
   AppTimer *instant_timer; //< The AppTimer which starts the stopwatch if nothing is pressed
   int64_t instant_ms;      //< The epoch the instant start window opened at, zero when closed
+  int64_t instant_seen_ms; //< The epoch of the last press inside the window, zero before any
   AppTimer *idle_timer;    //< The AppTimer which closes the app once it has been left alone
   int64_t input_ms;        //< The epoch of the last press, which the five minutes are measured from
 } main_data;
@@ -137,10 +138,10 @@ static void prv_peek_end(void *data) {
 // to rest at zero rather than from the moment it was told to go.
 //
 // The window is two things at once, and both are measured by the same setting. It is how long the
-// app waits at zero before starting the stopwatch by itself, and it is the most it will ever
-// back-date a start by. The first press stands the wait down but keeps the credit, which is what
-// makes a five second window usable: once anything has been touched nothing starts by itself, the
-// length can be dialed at leisure, and the start it is eventually given is still credited.
+// app waits at zero before starting the stopwatch by itself, and it is the longest pause between
+// presses the credit survives. The first press stands the wait down but keeps the credit, which is
+// what makes a five second window usable: once anything has been touched nothing starts by itself,
+// the length can be dialed, and the start it is given is still credited.
 //
 // A consequence worth being explicit about: because the first press ends the wait, the window can
 // only ever start a stopwatch by itself. A dialed timer is one select also starts, and that
@@ -153,21 +154,28 @@ static void prv_instant_close(void) {
     main_data.instant_timer = NULL;
   }
   main_data.instant_ms = 0;
+  main_data.instant_seen_ms = 0;
 }
 
-// Get the credit a start would be given now, which is the wait so far, capped at the window
-// Capped because the first press keeps the credit alive with nothing left to end it: without a
-// cap, pressing up and coming back ten minutes later would credit ten minutes.
+// Get the credit a start would be given now
+// Before any press it is the wait so far, capped at the window, which is what the stopwatch the
+// wait starts is given. After one it is all the time since the window opened, for as long as the
+// presses come no more than the window apart. A longer pause ends it: the first press keeps the
+// credit alive with nothing left to end it, and pressing up and coming back ten minutes later
+// would otherwise credit ten minutes.
 int64_t main_instant_credit_ms(void) {
   uint32_t window_ms;
   if (!main_data.instant_ms || !settings_instant_start_ms(&window_ms)) {
     return 0;
   }
-  const int64_t credit_ms = (int64_t)epoch() - main_data.instant_ms;
-  if (credit_ms <= 0) {
+  const int64_t now_ms = (int64_t)epoch();
+  int64_t credit_ms = now_ms - main_data.instant_ms;
+  if (!main_data.instant_seen_ms) {
+    credit_ms = (credit_ms < (int64_t)window_ms) ? credit_ms : (int64_t)window_ms;
+  } else if (now_ms - main_data.instant_seen_ms > (int64_t)window_ms) {
     return 0;
   }
-  return (credit_ms < (int64_t)window_ms) ? credit_ms : (int64_t)window_ms;
+  return (credit_ms > 0) ? credit_ms : 0;
 }
 
 // Hand the credit to the clock which has just been started, and close the window behind it
@@ -182,11 +190,23 @@ static void prv_instant_spend(void) {
 }
 
 // Stand the wait down, keeping the credit, because something has been pressed
+// A press after a pause longer than the window closes the window instead: from there until the
+// next reset the app behaves as it does with instant start off.
 static void prv_instant_stand_down(void) {
   if (main_data.instant_timer) {
     app_timer_cancel(main_data.instant_timer);
     main_data.instant_timer = NULL;
   }
+  uint32_t window_ms;
+  if (!main_data.instant_ms || !settings_instant_start_ms(&window_ms)) {
+    return;
+  }
+  const int64_t now_ms = (int64_t)epoch();
+  if (main_data.instant_seen_ms && now_ms - main_data.instant_seen_ms > (int64_t)window_ms) {
+    prv_instant_close();
+    return;
+  }
+  main_data.instant_seen_ms = now_ms;
 }
 
 // Nothing was pressed for the length of the window, so start the stopwatch
@@ -199,8 +219,9 @@ static void prv_instant_expire(void *data) {
   // Not while a finger is on the screen. A gesture is only classified when it lifts, so starting
   // a stopwatch underneath one which turns out to be the swipe that leaves would put a run nobody
   // asked for into what gets stored on the way out -- the same defect the buttons had, fixed in
-  // 96ae982. Waiting costs nothing: the credit main_instant_credit_ms hands out is capped at the
-  // window length, so a start held back by a few hundred milliseconds is still credited the same.
+  // 96ae982. Waiting costs nothing: with nothing pressed, the credit main_instant_credit_ms hands
+  // out is capped at the window length, so a start held back by a few hundred milliseconds is
+  // still credited the same.
   // Note this defers the wait rather than standing it down. A finger which turns out to have been
   // a graze should leave the feature exactly as it found it, and only a gesture which means
   // something calls prv_instant_stand_down().
@@ -615,7 +636,7 @@ static void prv_refresh_restart(void) {
 static void prv_settings_updated(void) {
   // a window which has been switched off closes at once, credit and all. A window whose length
   // changed is left alone: re-opening it would throw away the credit already standing, and the
-  // cap is read at the moment it is spent, so the new length applies to that much straight away.
+  // length is read whenever the credit is, so the new one applies straight away.
   uint32_t window_ms;
   if (!settings_instant_start_ms(&window_ms)) {
     prv_instant_close();

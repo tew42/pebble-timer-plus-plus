@@ -43,7 +43,7 @@ Field main_get_field(void);
 //! Zero unless the instant start window is open, which it is while the app sits at zero having
 //! put itself there. Anything projecting forwards from the shown time has to take it off: the
 //! clock is going to begin this much further on than the digits say.
-//! @return The pending credit in milliseconds, never more than the window length
+//! @return The pending credit in milliseconds
 int64_t main_instant_credit_ms(void);
 
 //! Check whether the exact time is being shown for a moment at the user's asking
