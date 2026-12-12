@@ -81,52 +81,6 @@ int main(void) {
   printf("  counting down %06x, counting up %06x, the same in both palettes\n", TIMER_COLOR_DEFAULT,
          CHRONO_COLOR_DEFAULT);
 
-  // Which accent is in force is a small state machine, because a reset cannot be read off the
-  // timer afterwards: the value is zero, and a zero length timer is a stopwatch by that test, so
-  // both resets would look like the stopwatch's. prv_palette_update() latches instead, holding the
-  // accent it was counting in until the ring has run down. This walks the sequences.
-  printf("\nthe accent a reset collapses in:\n");
-  struct step {
-    const char *what;
-    bool counting;   // main_get_control_mode() == ControlModeCounting
-    bool chrono;     // timer_is_chrono()
-    int32_t angle;   // drawing_data.progress_angle
-    bool expect;     // the accent which should be in force
-  };
-  static const struct step runs[][7] = {
-    {{"counting down", true, false, 216, false},
-     {"reset, ring at 193", false, true, 193, false},
-     {"reset, ring at 63", false, true, 63, false},
-     {"reset, ring at 7", false, true, 7, false},
-     {"at rest", false, true, 0, false},
-     {NULL, false, false, 0, false}},
-    {{"stopwatch running", true, true, 30, true},
-     {"reset, ring at 27", false, true, 27, true},
-     {"reset, ring at 9", false, true, 9, true},
-     {"reset, ring at 1", false, true, 1, true},
-     {"at rest", false, true, 0, false},
-     {NULL, false, false, 0, false}},
-    {{"at rest", false, true, 0, false},
-     {"select starts the stopwatch", true, true, 0, true},
-     {"stopwatch past a minute, ring wraps", true, true, 0, true},
-     {NULL, false, false, 0, false}},
-    {{"setting a timer", false, false, 216, false},
-     {"counting down", true, false, 216, false},
-     {"the timer elapses and runs on", true, true, 0, true},
-     {NULL, false, false, 0, false}},
-  };
-  for (unsigned r = 0; r < ARRAY_SIZE(runs); r++) {
-    bool latch = false; // as the app starts
-    for (const struct step *st = runs[r]; st->what; st++) {
-      if (st->counting || st->angle == 0) {
-        latch = st->counting && st->chrono;
-      }
-      CHECK(latch == st->expect, "run %u, %s: accent is %s", r + 1, st->what,
-            latch ? "counting up" : "counting down");
-    }
-  }
-  printf("  ok: a reset keeps the accent it was counting in until the ring reaches zero\n");
-
   printf(failures ? "\n%d FAILURES\n" : "\nshading holds\n", failures);
   return failures != 0;
 }

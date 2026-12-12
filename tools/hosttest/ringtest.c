@@ -285,6 +285,61 @@ int main(void) {
     printf("  %-34s %6d -> %6d%s\n", mv->what, from, to, (from == to) ? "  (snaps)" : "");
   }
 
+  // Which accent is in force, from prv_palette_update() itself: a reset cannot be read off the
+  // timer afterwards, its value being zero either way, so the accent latches and holds the
+  // direction it was counting in until the ring has run down.
+  printf("\nthe accent through a run and its reset:\n");
+  typedef enum { AtRest, Setting, CountingDown, Started, CountingUp, RunningOn } TimerState;
+  struct step {
+    const char *what;
+    TimerState state;
+    int16_t angle; // drawing_data.progress_angle
+    bool expect;   // whether the counting up accent should be in force
+  };
+  static const struct step runs[][7] = {
+    {{"counting down", CountingDown, 216, false},
+     {"reset, ring at 193", AtRest, 193, false},
+     {"reset, ring at 63", AtRest, 63, false},
+     {"reset, ring at 7", AtRest, 7, false},
+     {"at rest", AtRest, 0, false},
+     {NULL, AtRest, 0, false}},
+    {{"stopwatch running", CountingUp, 30, true},
+     {"reset, ring at 27", AtRest, 27, true},
+     {"reset, ring at 9", AtRest, 9, true},
+     {"reset, ring at 1", AtRest, 1, true},
+     {"at rest", AtRest, 0, false},
+     {NULL, AtRest, 0, false}},
+    {{"at rest", AtRest, 0, false},
+     {"select starts the stopwatch, 0 ms in", Started, 0, true},
+     {"stopwatch past a minute, ring wraps", CountingUp, 0, true},
+     {NULL, AtRest, 0, false}},
+    {{"setting a timer", Setting, 216, false},
+     {"counting down", CountingDown, 216, false},
+     {"the timer elapses and runs on", RunningOn, 0, true},
+     {NULL, AtRest, 0, false}},
+  };
+  for (unsigned r = 0; r < sizeof(runs) / sizeof(runs[0]); r++) {
+    drawing_data.accent_chrono = false; // as the app starts
+    for (const struct step *st = runs[r]; st->what; st++) {
+      switch (st->state) {
+      case AtRest: timer_reset(); break;
+      case Setting: timer_at(300000, false, 300000, Paused); break;
+      case CountingDown: timer_at(150000, false, 300000, Running); break;
+      case Started: timer_at(0, true, 0, Running); break;
+      case CountingUp: timer_at(st->angle ? 30000 : 60000, true, 0, Running); break;
+      case RunningOn: timer_at(5000, true, 300000, Running); break;
+      }
+      drawing_data.progress_angle = st->angle;
+      prv_palette_update();
+      CHECK(drawing_data.accent_chrono == st->expect, "run %u, %s: accent is %s", r + 1, st->what,
+            drawing_data.accent_chrono ? "counting up" : "counting down");
+    }
+  }
+  if (!failures) {
+    printf("  ok: the stopwatch's color from the start press, and a reset keeps the accent it was\n"
+           "  counting in until the ring reaches zero\n");
+  }
+
   printf(failures ? "\n%d FAILURES\n" : "\nring agrees with the digits everywhere\n", failures);
   return failures != 0;
 }

@@ -389,11 +389,11 @@ static void prv_render_main_text(GContext *ctx) {
 //
 
 // Adopt the accent color for the direction the timer is counting, and its band
-// Only a running stopwatch gets the counting up accent: a timer of zero length counts as one by
-// its value alone, but while that length is being set it is a timer, and it is the timer's color
-// which belongs there. A reset holds on to the accent it was counting in until the ring has run
-// down, since the value is zero from the moment the button is released and recoloring an arc
-// which is still collapsing would hand the run that just ended the other direction's color.
+// The counting up accent belongs to a stopwatch from its start press on, or while it holds a
+// time; at rest at zero it is a timer whose length is being set, in the timer's color. A reset
+// holds on to the accent it was counting in until the ring has run down, since the value is zero
+// from the moment the button is released and recoloring an arc which is still collapsing would
+// hand the run that just ended the other direction's color.
 // The band comes with the accent from the settings, each of coarse mode's accents having a band
 // picked for it. It is only drawn while digits are masked, which only coarse mode does, so it is
 // taken unconditionally.
@@ -401,13 +401,10 @@ static void prv_render_main_text(GContext *ctx) {
 // prv_render_progress_ring carries the distinction instead
 static void prv_palette_update(void) {
 #ifndef PBL_BW
-  // the accent belongs to what the time on the screen is, not to whether it is moving: a
-  // stopwatch run keeps the counting up color while it is held, and a timer waiting to be
-  // started keeps the timer's. Zero is a timer, which is where a length is dialed from.
-  // A reset is the one thing which gets ahead of the ring -- the value is zero from the moment
-  // the button comes up -- so the accent waits there until the arc has run down.
+  // a reset gets ahead of the ring, so the accent waits until the arc has run down
   if (timer_get_value_ms() > 0 || drawing_data.progress_angle == 0) {
-    drawing_data.accent_chrono = timer_shows_run();
+    drawing_data.accent_chrono =
+        timer_is_chrono() && (timer_get_value_ms() > 0 || !timer_is_paused());
   }
   // settings_accent_rgb hands the accent over already moved into the palette in force
   drawing_data.ring_color = GColorFromHEX(settings_accent_rgb(drawing_data.accent_chrono));
