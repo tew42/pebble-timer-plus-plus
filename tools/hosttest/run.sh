@@ -12,21 +12,22 @@ fail=0
 node gen_configopts.js "$ROOT" >/dev/null || fail=1
 # Each binary is removed before it is rebuilt. Without that a build failure leaves the last good
 # one in place and the run loop below happily reports "ok" for code which no longer compiles.
-for t in test convention flicker shadetest timertest settingstest; do
+for t in test flicker shadetest timertest settingstest; do
   rm -f "$t"
   gcc $CF -o "$t" "$t.c" stub/stub.c || { echo "BUILD FAIL $t"; fail=1; continue; }
 done
 # main.c and drawing.c take the rest of the Pebble API, declared by stub/syntax and given bodies
-# by stub/app.c. ringtest and clocktest include drawing.c, which lays out with text_render.c;
-# controltest includes main.c, built for a touch platform so the click wheel's handlers are in it.
+# by stub/app.c. ringtest, clocktest and convention include drawing.c, which lays out with
+# text_render.c; controltest includes main.c and drawing.c, built for a touch platform so the
+# click wheel's handlers are in it.
 AF="-Istub/syntax $CF"
-for t in ringtest clocktest; do
+for t in ringtest clocktest convention; do
   rm -f "$t"
   gcc $AF -o "$t" "$t.c" stub/stub.c stub/app.c "$R/text_render.c" || { echo "BUILD FAIL $t"; fail=1; }
 done
 rm -f controltest
 gcc $AF -DPBL_TOUCH -DPBL_DISPLAY_WIDTH=200 -DPBL_DISPLAY_HEIGHT=228 -o controltest controltest.c \
-  stub/stub.c stub/app.c || { echo "BUILD FAIL controltest"; fail=1; }
+  stub/stub.c stub/app.c "$R/text_render.c" || { echo "BUILD FAIL controltest"; fail=1; }
 # rotarytest includes rotary_kit.c, and needs libm for the arcs it draws to drive it with
 rm -f rotarytest
 gcc $CF -o rotarytest rotarytest.c stub/stub.c -lm || { echo "BUILD FAIL rotarytest"; fail=1; }

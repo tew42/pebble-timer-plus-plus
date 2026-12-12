@@ -22,13 +22,13 @@ Everything it builds is gitignored. A green run is every test plus a syntax pass
 | test | covers |
 | --- | --- |
 | `timertest` | the timer's value arithmetic, rounding, splits, persistence |
-| `controltest` | `main.c`'s handlers on the real `timer.c` and `settings.c`: the control grammar, the alert, instant start, the click wheel, the refresh loop's buzz cadence, the auto-close and wakeup scheduling, with its timers fired from a fake clock |
+| `controltest` | `main.c`'s handlers on the real `timer.c`, `settings.c` and `drawing.c`: the control grammar, the alert, the header, instant start, the click wheel, the refresh loop's buzz cadence, the auto-close and wakeup scheduling, with its timers fired from a fake clock and a finger it can put down |
 | `settingstest` | the settings module, its validation and its persist versioning, and each palette's move of every stored color, with coarse mode's bands |
 | `rotarytest` | `rotary_kit.c`: telling a swipe from a turn, the wheel, the dead zone |
 | `clocktest` | `drawing.c`'s footer: the projected finish time, less the instant start credit |
 | `ringtest` | `drawing.c`'s progress ring: its arc and band against the digits, and where an animated move starts |
 | `shadetest` | the surfaces each palette draws, from `settings.c`'s accents and bands |
-| `convention` | `settings.c`'s refresh schedule against the labels it holds, the elapse flip and the thresholds |
+| `convention` | `settings.c`'s refresh schedule against the labels it holds, the elapse flip and the thresholds, and against where `drawing.c`'s ring band starts |
 | `flicker` | `settings.c`'s refresh schedule: no frame after the first is held for under a second, under every cadence the page offers |
 | `glyphtest`, `layouttest` | `text_render.c`'s glyphs and layout |
 | `jstest` | the Clay configuration page: its options against `settings.h`'s bounds, the pickers' layout against the SDK color map, the hexagons they are drawn as, each palette's colors, and the moves it makes |

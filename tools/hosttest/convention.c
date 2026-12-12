@@ -1,12 +1,52 @@
+#include "utility.h"
+#include <stdio.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#include "app.h"
+
+static uint64_t fake_now_ms = 1700000000000ULL;
+uint64_t epoch(void) { return fake_now_ms; }
+
 #include "settings.c"
+#include "timer.c"
+#include "drawing.c"
+
+// what drawing.c asks of main.c and animation.c, none of which is under test here
+bool main_is_peeking(void) { return false; }
+Field main_get_field(void) { return FieldSec; }
+int64_t main_instant_credit_ms(void) { return 0; }
+void animation_rect_start(GRect *target, GRect to, uint32_t duration, AnimationCurve curve) {
+  (*target) = to;
+}
+void animation_int16_start(int16_t *target, int16_t to, uint32_t duration, AnimationCurve curve) {
+  (*target) = to;
+}
+void animation_int16_bounce(int16_t *target, int16_t peak, uint32_t out_ms, uint32_t back_ms,
+                            uint32_t delay_ms) {}
+void animation_int16_shake(int16_t *target, int16_t amplitude, uint32_t leg_ms) {}
+void animation_stop(void *target) {}
+void animation_stop_all(void) {}
+void animation_initialize(Layer *layer) {}
+
 static int failures = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); failures++; } } while (0)
 
-// Mirrors timer_get_display_ms(): counting down rounds up, counting up rounds down
-static int64_t display_ms(int64_t v, bool chrono) {
-  return chrono ? v / MSEC_IN_SEC * MSEC_IN_SEC
-                : (v + MSEC_IN_SEC - 1) / MSEC_IN_SEC * MSEC_IN_SEC;
+// timer.c's rounding of a value counting the given way: counting down rounds up, counting up down
+static int64_t display_ms(int64_t v, bool chrono) { return prv_display_of(chrono ? -v : v); }
+// the ring drawing.c draws for a five minute countdown standing at v: its arc, and the band past
+// it if one is shown. A cadence change leaves the arc where it is and drops the band, so the two
+// together are what changes at every edge.
+typedef struct { int16_t arc, band; } Ring;
+static Ring ring_at(int64_t v) {
+  timer_reset();
+  timer_increment(5 * MSEC_IN_MIN, false);
+  timer_toggle_play_pause();
+  fake_now_ms += 5 * MSEC_IN_MIN - v;
+  prv_progress_ring_update();
+  return (Ring){drawing_data.progress_angle, drawing_data.show_band ? drawing_data.band_angle : -1};
 }
+static bool ring_eq(Ring a, Ring b) { return a.arc == b.arc && a.band == b.band; }
 static void label(int64_t v, bool chrono, char *out) {
   const int64_t c = display_ms(v, chrono);
   const int mask = settings_masked_second_digits(c);
@@ -96,23 +136,24 @@ int main(void) {
   printf("  timer, ten second updates above 20s:   19.001 %s -> 19.000 %s\n", d1, d2);
 
   // the schedule and the ring must name the same instant: counting down, the wake lands exactly
-  // on the low edge of the interval drawing.c bands
+  // on the low edge of the interval drawing.c bands, so the ring holds down to a millisecond above
+  // the wake and changes at it
   printf("\nthe wake lands on the ring's band low edge:\n");
   for (unsigned a = 0; a < sizeof(tens); a++) {
     for (unsigned b = 0; b < sizeof(mins); b++) {
       settings_data.ten_second_above_sec = tens[a];
       settings_data.minute_above_min = mins[b];
       for (int64_t v = 1; v <= 300000 && !failures; v += 7) {
-        const int64_t display = display_ms(v, false);
-        const uint32_t step = settings_refresh_step_ms(display);
-        int64_t low = display / step * step;
-        if (step > MSEC_IN_SEC) { low -= MSEC_IN_SEC; }
-        if (low < 0) { low = 0; }
+        const Ring ring = ring_at(v);
         // only where a band is drawn; unbanded the arc is the displayed value, not the edge
-        if (settings_masked_second_digits(display) == 0) { continue; }
-        CHECK(v - (int64_t)settings_next_refresh_ms(v, false) == low,
-              "at %lldms the wake lands on %lld but the band starts at %lld", (long long)v,
-              (long long)(v - settings_next_refresh_ms(v, false)), (long long)low);
+        if (!drawing_data.show_band) { continue; }
+        const int64_t wake = v - (int64_t)settings_next_refresh_ms(v, false);
+        // the arc stands at the wake, scaled as drawing.c scales it, and the ring changes there
+        // to the millisecond
+        CHECK(ring.arc == (int16_t)((int64_t)RING_ANGLE_MAX * wake / (5 * MSEC_IN_MIN)) &&
+                  ring_eq(ring_at(wake + 1), ring) && !ring_eq(ring_at(wake), ring),
+              "at %lldms the wake lands on %lld but the band does not start there", (long long)v,
+              (long long)wake);
       }
     }
   }

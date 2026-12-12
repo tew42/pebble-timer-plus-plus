@@ -5,7 +5,9 @@
 //
 // main.c's handlers are called as the system would call them, and the timers it registers run
 // against the fake clock here: a test advances the clock and fires the one which has fallen due.
-// What main.c calls in drawing.c and rotary_kit.c is not under test, and does nothing.
+// drawing.c is the real one, for the header it names the state with; its animations and what
+// main.c calls in rotary_kit.c are not under test, and do nothing beyond a finger a test can put
+// down.
 #include "utility.h"
 #include <stdio.h>
 #include <stdint.h>
@@ -25,22 +27,27 @@ uint64_t epoch(void) { return fake_now_ms; }
 #include "main.c"
 #pragma GCC diagnostic pop
 #undef main
+#include "drawing.c"
 
-void drawing_start_bounce_animation(bool upward) {}
-void drawing_start_shake_animation(void) {}
-void drawing_start_reset_animation(void) {}
-void drawing_stop_reset_animation(void) {}
-int16_t drawing_ring_radius(void) { return 75; }
-void drawing_render(Layer *layer, GContext *ctx) {}
-void drawing_update(void) {}
-void drawing_update_animated(void) {}
-void drawing_initialize(Layer *layer) {}
-void drawing_terminate(void) {}
+void animation_rect_start(GRect *target, GRect to, uint32_t duration, AnimationCurve curve) {
+  (*target) = to;
+}
+void animation_int16_start(int16_t *target, int16_t to, uint32_t duration, AnimationCurve curve) {
+  (*target) = to;
+}
+void animation_int16_bounce(int16_t *target, int16_t peak, uint32_t out_ms, uint32_t back_ms,
+                            uint32_t delay_ms) {}
+void animation_int16_shake(int16_t *target, int16_t amplitude, uint32_t leg_ms) {}
+void animation_stop(void *target) {}
+void animation_stop_all(void) {}
+void animation_initialize(Layer *layer) {}
 void utility_terminate(void) {}
 RotaryConfig rotary_kit_default_config(void) { return (RotaryConfig){0}; }
 void rotary_kit_set_window_config(Window *window, const RotaryConfig *config) {}
 void rotary_kit_clear_window_config(Window *window) {}
-bool rotary_kit_in_progress(void) { return false; }
+// a finger on the screen, whose gesture has not been classified yet
+static bool finger_down = false;
+bool rotary_kit_in_progress(void) { return finger_down; }
 
 static int failures = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); failures++; } } while (0)
@@ -398,12 +405,11 @@ int main(void) {
   CHECK(timer_is_split() && !main_data.peeking, "up while counting up should hold the reading");
   printf("  ok: a countdown peeks, a stopwatch holds, and neither disturbs the clock\n");
 
-  // The header names the state the buttons are acting on. drawing.c is not built into this test, so
-  // this mirrors its choice and pins the precedence: the alert outranks a split, because a press
-  // after the noise has stopped can take one while the alert still stands.
+  // The header names the state the buttons are acting on, read from drawing.c as it draws it. This
+  // pins the precedence: the alert outranks a split, because a press after the noise has stopped
+  // can take one while the alert still stands.
   printf("\nthe header names the state:\n");
-  #define LABEL() (timer_is_alerting() ? "Alarm" : timer_is_split() ? "Split" \
-                   : main_data.peeking ? "Peek" : timer_is_chrono() ? "Chrono" : "Timer")
+  #define LABEL() (prv_render_header_text(NULL, GRect(0, 0, 200, 228)), stub_drawn_text)
   timer_reset();
   CHECK(!strcmp(LABEL(), "Chrono"), "nothing set: expected Chrono, got %s", LABEL());
   timer_increment(MSEC_IN_MIN, false);
@@ -770,6 +776,18 @@ int main(void) {
         "a reset should open a fresh window");
   CHECK(main_instant_credit_ms() == 0, "with nothing credited yet, got %lldms",
         (long long)main_instant_credit_ms());
+  // the same edge read through the credit alone, with no press to move it: exactly the window
+  // since the last press is still credited, and a millisecond past it is not
+  timer_reset();
+  LAUNCH(false);
+  fake_now_ms += 1000;
+  press_up();
+  fake_now_ms += 5000;
+  CHECK(main_instant_credit_ms() == 6000, "a pause of exactly the window should keep the credit, "
+        "got %lldms", (long long)main_instant_credit_ms());
+  fake_now_ms += 1;
+  CHECK(main_instant_credit_ms() == 0, "a millisecond past the window should leave none, got %lldms",
+        (long long)main_instant_credit_ms());
 
   settings_data.instant_start_sec = SETTINGS_NEVER;
   #undef LAUNCH
@@ -942,6 +960,21 @@ int main(void) {
   fake_now_ms += IDLE_CLOSE_MS;
   CHECK(idle_tick(), "but it should not hold the app open for good");
 
+  // a finger resting on the screen holds the close off for as long as it stays, and the close
+  // comes at the next look once it has lifted
+  timer_reset();
+  IDLE_LAUNCH();
+  finger_down = true;
+  fake_now_ms += IDLE_CLOSE_MS;
+  CHECK(!idle_tick(), "the auto-close should not close from under a finger");
+  fake_now_ms += INSTANT_DEFER_MS;
+  CHECK(!idle_tick(), "nor while the finger stays down");
+  finger_down = false;
+  fake_now_ms += INSTANT_DEFER_MS - 1;
+  CHECK(!idle_tick(), "the next look should be a deferral later, not sooner");
+  fake_now_ms += 1;
+  CHECK(idle_tick(), "the finger gone, it should close at the next look");
+
   // with instant start on, the window starts the stopwatch long before the five minutes, and a
   // running clock holds the app open
   settings_data.instant_start_sec = 10;
@@ -1014,6 +1047,14 @@ int main(void) {
     stub_wakeup_taken[stub_wakeup_takens++] = now_s + 100;
     prv_schedule_wakeup(now_s + 100);
     CHECK(stub_wakeup_set > now_s && stub_wakeup_set < now_s + 100, "expected an early slot, got %+lld",
+          (long long)(stub_wakeup_set - now_s));
+
+    // with the elapse and every step before it refused, both a moment from now and a minute late
+    // are free, and the moment from now is the one asked for first
+    stub_wakeup_reset();
+    stub_wakeup_taken[stub_wakeup_takens++] = now_s + 70; // covers +100 and +40; +-20 is past
+    prv_schedule_wakeup(now_s + 100);
+    CHECK(stub_wakeup_set == now_s + WAKEUP_TEARDOWN_S, "expected a slot moments from now, got %+lld",
           (long long)(stub_wakeup_set - now_s));
 
     // Whatever the elapse, it never settles on a moment already gone. Asking for one is fine now
