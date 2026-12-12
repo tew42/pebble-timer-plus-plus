@@ -33,7 +33,7 @@ static int failures = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); failures++; } } while (0)
 
 // timer.c's rounding of a value counting the given way: counting down rounds up, counting up down
-static int64_t display_ms(int64_t v, bool chrono) { return prv_display_of(chrono ? -v : v); }
+static int64_t display_ms(int64_t v, bool chrono) { return timer_display_of_ms(chrono ? -v : v); }
 // the ring drawing.c draws for a five minute countdown standing at v: its arc, and the band past
 // it if one is shown. A cadence change leaves the arc where it is and drops the band, so the two
 // together are what changes at every edge.

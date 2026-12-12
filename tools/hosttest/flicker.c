@@ -2,6 +2,9 @@
 // settings_next_refresh_ms() schedules holds each frame for at least a second. The one exception
 // is the first, whose length is wherever the timer happened to be started off a whole second.
 #include "settings.c"
+// settings.c rounds as timer.c does, by calling it; timer.c reads a clock which nothing here needs
+uint64_t epoch(void) { return 0; }
+#include "timer.c"
 #include "configopts.h"
 
 static int failures = 0;

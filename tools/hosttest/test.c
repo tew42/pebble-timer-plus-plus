@@ -1,12 +1,13 @@
 #include "settings.c"
+// settings.c rounds as timer.c does, by calling it; timer.c reads a clock which nothing here needs
+uint64_t epoch(void) { return 0; }
+#include "timer.c"
 static int failures = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("  FAIL: "); printf(__VA_ARGS__); \
                               printf("\n"); failures++; } } while (0)
 
-// Mirrors timer_get_display_ms(): counting down rounds up, counting up rounds down
-static int64_t display_of(int64_t v, bool up) {
-  return up ? v / MSEC_IN_SEC * MSEC_IN_SEC : (v + MSEC_IN_SEC - 1) / MSEC_IN_SEC * MSEC_IN_SEC;
-}
+// timer.c's rounding of a value counting the given way: counting down rounds up, counting up down
+static int64_t display_of(int64_t v, bool up) { return timer_display_of_ms(up ? -v : v); }
 
 // Mirror of drawing.c's field formatting, in counting mode, at the value the digits show
 static void render(int64_t v, bool up, char *out) {
