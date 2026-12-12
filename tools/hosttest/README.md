@@ -1,9 +1,13 @@
 # Host test harness
 
 There is no ARM toolchain or watch in most working environments, and the Pebble SDK build only
-tells you that something compiled. This harness compiles the app's real logic — `timer.c`,
-`settings.c`, `text_render.c`, `rotary_kit.c` — against a stub `pebble.h` and runs it on the host,
-so the arithmetic can be exercised rather than just type-checked.
+tells you that something compiled. This harness compiles the app's real code — `timer.c`,
+`settings.c`, `text_render.c`, `rotary_kit.c`, `main.c`, `drawing.c` — against a stub `pebble.h`
+and runs it on the host, so it can be exercised rather than just type-checked. A test includes
+the `.c` file it covers, which also reaches its `static` functions and data. `main.c` and
+`drawing.c` take the rest of the API, declared in `stub/syntax` and given bodies in `stub/app.c`:
+app timers that run against the test's clock and fire when it asks, a wakeup service that refuses
+what the real one refuses, and a record of the window pop and the last text drawn.
 
 ```sh
 bash tools/hosttest/run.sh          # from anywhere; the repo root is found from the script
@@ -18,11 +22,14 @@ Everything it builds is gitignored. A green run is every test plus a syntax pass
 | test | covers |
 | --- | --- |
 | `timertest` | the timer's value arithmetic, rounding, splits, persistence |
-| `controltest` | `main.c`'s control grammar, mirrored against the real `timer.c` |
+| `controltest` | `main.c`'s handlers on the real `timer.c` and `settings.c`: the control grammar, the alert, instant start, the click wheel, the refresh loop's buzz cadence, the auto-close and wakeup scheduling, with its timers fired from a fake clock |
 | `settingstest` | the settings module, its validation and its persist versioning, and each palette's move of every stored color, with coarse mode's bands |
 | `rotarytest` | `rotary_kit.c`: telling a swipe from a turn, the wheel, the dead zone |
-| `clocktest` | the footer's projected finish time |
-| `ringtest`, `shadetest`, `flicker`, `convention` | the progress ring's geometry, and the surfaces each palette draws |
+| `clocktest` | `drawing.c`'s footer: the projected finish time, less the instant start credit |
+| `ringtest` | `drawing.c`'s progress ring: its arc and band against the digits, and where an animated move starts |
+| `shadetest` | the surfaces each palette draws, from `settings.c`'s accents and bands |
+| `convention` | `settings.c`'s refresh schedule against the labels it holds, the elapse flip and the thresholds |
+| `flicker` | `settings.c`'s refresh schedule: no frame after the first is held for under a second, under every cadence the page offers |
 | `glyphtest`, `layouttest` | `text_render.c`'s glyphs and layout |
 | `jstest` | the Clay configuration page: its options against `settings.h`'s bounds, the pickers' layout against the SDK color map, the hexagons they are drawn as, each palette's colors, and the moves it makes |
 | `syntax.sh` | `main.c`, `drawing.c` and `animation.c` compiled for every platform, both sides of `PBL_TOUCH` |

@@ -1,57 +1,42 @@
+// No frame flickers: counting down under every cadence the configuration page offers, the refresh
+// settings_next_refresh_ms() schedules holds each frame for at least a second. The one exception
+// is the first, whose length is wherever the timer happened to be started off a whole second.
 #include "settings.c"
 #include "configopts.h"
 
-// the countdown rounds up to the second it shows
-static void render(int64_t raw, int unused, char *out) {
-  (void)unused;
-  const int64_t v = (raw + MSEC_IN_SEC - 1) / MSEC_IN_SEC * MSEC_IN_SEC;
-  const int mask = settings_masked_second_digits(v);
-  int hr = v / MSEC_IN_HR, min = v % MSEC_IN_HR / MSEC_IN_MIN, sec = v % MSEC_IN_MIN / MSEC_IN_SEC;
-  char s[8]; snprintf(s, sizeof(s), "%02d", sec);
-  for (int i = 0; i < mask; i++) { s[1 - i] = '_'; }
-  if (hr) { snprintf(out, 32, "%d:%02d:%s", hr, min, s); } else { snprintf(out, 32, "%d:%s", min, s); }
-}
+static int failures = 0;
+#define CHECK(c, ...) do { if (!(c)) { printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); failures++; } } while (0)
 
-// Walk a countdown and report any frame shown for less than `flicker_ms`
-static void scan(const char *label, int64_t start, int flicker_ms) {
-  int64_t v = start; int frames = 0, flickers = 0; int64_t shortest = 1 << 30;
-  char first_flicker[80] = "";
+// Walk a countdown frame by frame, from `start` to zero
+static void scan(int64_t start) {
+  int64_t v = start; int frames = 0;
   while (v > 0 && frames < 100000) {
-    char screen[32]; render(v, 0, screen);
     const uint32_t dur = settings_next_refresh_ms(v, false);
-    if (dur < shortest) { shortest = dur; }
-    if ((int)dur < flicker_ms) {
-      char next[32]; int64_t nv = v - dur;
-      render(nv, 0, next);
-      if (!first_flicker[0]) {
-        snprintf(first_flicker, sizeof(first_flicker), "\"%s\" for %ums then \"%s\"", screen, dur, next);
-      }
-      flickers++;
-    }
+    const uint32_t floor_ms = frames ? MSEC_IN_SEC : (uint32_t)((start - 1) % MSEC_IN_SEC + 1);
+    CHECK(dur >= floor_ms, "10s>%u min>%u from %lldms: %ums at %lldms, frame %d",
+          settings_data.ten_second_above_sec, settings_data.minute_above_min, (long long)start,
+          (unsigned)dur, (long long)v, frames);
     v -= dur; frames++;
   }
-  printf("  %-28s frames %5d  shortest %5lldms  sub-%dms frames %d %s\n", label, frames,
-         (long long)shortest, flicker_ms, flickers, first_flicker);
+  CHECK(v <= 0, "from %lldms the countdown never reached zero", (long long)start);
 }
 
 int main(void) {
-  printf("countdown from a whole minute, as a user would set it:\n");
-  const struct { const char *n; uint8_t ten; uint8_t min; } cfg[] = {
-      {"both Never (old behavior)", SETTINGS_NEVER, SETTINGS_NEVER},
-      {"10s>20                    ", 20, SETTINGS_NEVER},
-      {"10s>20, min>2             ", 20, 2},
-      {"10s>120, min>10           ", 120, 10},
-  };
-  for (unsigned i = 0; i < sizeof(cfg) / sizeof(*cfg); i++) {
-    settings_data.ten_second_above_sec = cfg[i].ten;
-    settings_data.minute_above_min = cfg[i].min;
-    scan(cfg[i].n, 5 * 60 * 1000, 100);
+  printf("every cadence the page offers, counted down from 5:00 and 15:00, on and off the second:\n");
+  const int64_t starts[] = {5 * 60 * 1000, 5 * 60 * 1000 + 137, 15 * 60 * 1000,
+                            15 * 60 * 1000 + 137};
+  int runs = 0;
+  for (unsigned t = 0; t < sizeof(TEN_OPTS) / sizeof(*TEN_OPTS); t++) {
+    for (unsigned m = 0; m < sizeof(MIN_OPTS) / sizeof(*MIN_OPTS); m++) {
+      settings_data.ten_second_above_sec = (uint8_t)TEN_OPTS[t];
+      settings_data.minute_above_min = (uint8_t)MIN_OPTS[m];
+      for (unsigned s = 0; s < sizeof(starts) / sizeof(*starts); s++) {
+        scan(starts[s]);
+        runs++;
+      }
+    }
   }
-  printf("\nsame, but started 137ms off a whole minute:\n");
-  for (unsigned i = 0; i < sizeof(cfg) / sizeof(*cfg); i++) {
-    settings_data.ten_second_above_sec = cfg[i].ten;
-    settings_data.minute_above_min = cfg[i].min;
-    scan(cfg[i].n, 5 * 60 * 1000 + 137, 100);
-  }
-  return 0;
+  printf(failures ? "\n%d FAILURES\n" : "  ok: %d countdowns, no frame after the first under a second\n",
+         failures ? failures : runs);
+  return failures != 0;
 }
