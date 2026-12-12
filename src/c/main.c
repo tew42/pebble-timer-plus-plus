@@ -410,6 +410,10 @@ static void prv_up_down_click(ClickRecognizerRef recognizer, int direction) {
     return; // the overrun under a held alert is not a stopwatch, so there is nothing to reveal
   }
   if (!timer_is_paused()) {
+    // a held button repeats, and a split is toggled by the press alone
+    if (timer_is_chrono() && click_recognizer_is_repeating(recognizer)) {
+      return;
+    }
     prv_reveal_exact_time();
     drawing_update();
     layer_mark_dirty(main_data.layer);

@@ -83,7 +83,8 @@ void window_single_repeating_click_subscribe(ButtonId button, uint16_t repeat_ms
 void window_long_click_subscribe(ButtonId button, uint16_t delay_ms, ClickHandler down,
                                  ClickHandler up) {}
 void window_raw_click_subscribe(ButtonId button, ClickHandler down, ClickHandler up, void *ctx) {}
-bool click_recognizer_is_repeating(ClickRecognizerRef recognizer) { return false; }
+bool stub_click_repeating;
+bool click_recognizer_is_repeating(ClickRecognizerRef recognizer) { return stub_click_repeating; }
 
 // --- services ---
 void tick_timer_service_subscribe(TimeUnits units, void (*handler)(struct tm *, TimeUnits)) {}

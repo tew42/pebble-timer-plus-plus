@@ -358,6 +358,11 @@ int main(void) {
   press_up();
   CHECK(timer_is_split(), "up on a running stopwatch should hold the reading");
   CHECK(timer_get_value_ms() == 154000, "the clock should not have moved");
+  // the button held down repeats, and the repeats leave the split as the press made it
+  stub_click_repeating = true;
+  for (int i = 0; i < 3; i++) { press_up(); }
+  stub_click_repeating = false;
+  CHECK(timer_is_split(), "a held up should not have let the reading go");
   press_down();
   CHECK(!timer_is_split(), "down should let a held reading go");
   press_select();

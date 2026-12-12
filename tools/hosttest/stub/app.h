@@ -6,6 +6,8 @@
 bool stub_app_timer_fire(AppTimer *timer);
 bool stub_app_timer_pending(AppTimer *timer, uint64_t *due_ms, uint32_t *ms);
 void stub_app_timers_clear(void); //< every timer gone, as at a fresh launch
+// what click_recognizer_is_repeating answers: a held button's repeats
+extern bool stub_click_repeating;
 // set by window_stack_pop, for a test to clear
 extern bool stub_window_popped;
 extern AppLaunchReason stub_launch_reason;
