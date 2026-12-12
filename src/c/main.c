@@ -138,8 +138,8 @@ static void prv_peek_end(void *data) {
 // to rest at zero rather than from the moment it was told to go.
 //
 // The window is two things at once, and both are measured by the same setting. It is how long the
-// app waits at zero before starting the stopwatch by itself, and it is the most of any one pause
-// between presses that is credited. The first press stands the wait down but keeps the credit, which is
+// app waits at zero before starting the stopwatch by itself, and it is the longest pause between
+// presses the credit survives. The first press stands the wait down but keeps the credit, which is
 // what makes a five second window usable: once anything has been touched nothing starts by itself,
 // the length can be dialed at leisure, and the start it is eventually given is still credited.
 //
@@ -186,8 +186,8 @@ static void prv_instant_spend(void) {
 }
 
 // Stand the wait down, keeping the credit, because something has been pressed
-// A pause longer than the window is credited as the window and no more, so the opening is moved
-// up by the rest of it: time spent dialing counts in full, time spent away does not.
+// A press after a pause longer than the window finds the credit lapsed, which is the stale case
+// the cap is there for, so the credit starts again from this press.
 static void prv_instant_stand_down(void) {
   if (main_data.instant_timer) {
     app_timer_cancel(main_data.instant_timer);
@@ -198,9 +198,8 @@ static void prv_instant_stand_down(void) {
     return;
   }
   const int64_t now_ms = (int64_t)epoch();
-  const int64_t over_ms = now_ms - main_data.instant_seen_ms - (int64_t)window_ms;
-  if (over_ms > 0) {
-    main_data.instant_ms += over_ms;
+  if (now_ms - main_data.instant_seen_ms > (int64_t)window_ms) {
+    main_data.instant_ms = now_ms;
   }
   main_data.instant_seen_ms = now_ms;
 }
