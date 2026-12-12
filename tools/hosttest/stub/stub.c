@@ -22,11 +22,34 @@ Tuple *dict_find(DictionaryIterator *i, uint32_t k) {
 int32_t stub_persist_stored_int;
 uint8_t stub_persist_stored[64];
 size_t stub_persist_stored_size;
-int32_t persist_read_int(uint32_t k) { (void)k; return stub_persist_stored_int; }
+static struct { uint32_t key; int32_t value; uint8_t data[64]; size_t size; } stub_keyed[4];
+static int stub_keyed_count;
+void stub_persist_put(uint32_t key, int32_t value, const void *data, size_t size) {
+  int n = 0;
+  while (n < stub_keyed_count && stub_keyed[n].key != key) { n++; }
+  if (n == 4) { return; }
+  if (n == stub_keyed_count) { stub_keyed_count++; }
+  stub_keyed[n].key = key;
+  stub_keyed[n].value = value;
+  stub_keyed[n].size = (size < sizeof(stub_keyed[n].data)) ? size : sizeof(stub_keyed[n].data);
+  if (data) { memcpy(stub_keyed[n].data, data, stub_keyed[n].size); }
+}
+static int stub_keyed_find(uint32_t key) {
+  for (int n = 0; n < stub_keyed_count; n++) {
+    if (stub_keyed[n].key == key) { return n; }
+  }
+  return -1;
+}
+int32_t persist_read_int(uint32_t k) {
+  const int n = stub_keyed_find(k);
+  return (n < 0) ? stub_persist_stored_int : stub_keyed[n].value;
+}
 int persist_read_data(uint32_t k, void *b, size_t s) {
-  (void)k;
-  const size_t n = (s < stub_persist_stored_size) ? s : stub_persist_stored_size;
-  memcpy(b, stub_persist_stored, n);
+  const int e = stub_keyed_find(k);
+  const uint8_t *from = (e < 0) ? stub_persist_stored : stub_keyed[e].data;
+  const size_t have = (e < 0) ? stub_persist_stored_size : stub_keyed[e].size;
+  const size_t n = (s < have) ? s : have;
+  memcpy(b, from, n);
   return (int)n;
 }
 uint8_t stub_persist_last[64];
@@ -96,7 +119,8 @@ void stub_fail_outbox(void) {
   }
 }
 // The animation framework only reschedules itself through these; the test drives the ticks by
-// hand, so registering just hands back a distinct non-NULL handle.
+// hand, so registering just hands back a distinct non-NULL handle. Weak, so a test which runs
+// several timers against a clock (app.c) can bring its own.
 static int app_timer_slot;
 void (*stub_timer_cb)(void *);
 int stub_timer_cancels;
@@ -122,14 +146,15 @@ void stub_reset(void) {
   stub_persist_stored_int = 0;
   stub_persist_stored_size = 0;
   stub_persist_key_count = 0;
+  stub_keyed_count = 0;
 }
-AppTimer *app_timer_register(uint32_t ms, void (*cb)(void *), void *data) {
+__attribute__((weak)) AppTimer *app_timer_register(uint32_t ms, void (*cb)(void *), void *data) {
   (void)ms; (void)data;
   stub_timer_cb = cb;
   stub_timer_pending = true;
   return (AppTimer *)&app_timer_slot;
 }
-void app_timer_cancel(AppTimer *timer) {
+__attribute__((weak)) void app_timer_cancel(AppTimer *timer) {
   (void)timer;
   stub_timer_cancels++;
   stub_timer_cb = NULL;
@@ -167,7 +192,7 @@ void touch_service_unsubscribe(void) {
 }
 Window *window_stack_get_top_window(void) { return stub_top_window; }
 // rotary_kit.c reschedules its acceleration timer rather than re-registering it
-bool app_timer_reschedule(AppTimer *timer, uint32_t ms) {
+__attribute__((weak)) bool app_timer_reschedule(AppTimer *timer, uint32_t ms) {
   (void)timer; (void)ms;
   return stub_timer_pending;
 }

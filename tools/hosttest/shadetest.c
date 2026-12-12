@@ -1,11 +1,10 @@
 // The ring's colors are listed, not shaded: drawing.c takes the accent in force for a counting
 // direction, already moved into the palette by settings.c, and in coarse mode the band listed
-// with it, on black behind the ring and a white center in both palettes. This mirrors that from
-// the table settings.c is held to (palettes.json, by way of configopts.h) and pins what the
-// palettes draw, so a change to the table cannot quietly make two surfaces one.
-#include <stdbool.h>
-#include <stdio.h>
-#include <stdint.h>
+// with it, on black behind the ring and a white center in both palettes. This asks the real
+// settings.c for them, for every color the watch could hold (palettes.json's 64, by way of
+// configopts.h), and pins what the palettes draw, so a change to the table cannot quietly make
+// two surfaces one.
+#include "settings.c"
 #include "configopts.h"
 
 static int failures = 0;
@@ -18,21 +17,14 @@ static void channels(uint32_t rgb, int c[3]) {
   c[1] = ((rgb >> 8) & 0xFF) * 3 / 255;
   c[2] = (rgb & 0xFF) * 3 / 255;
 }
-// mirrors prv_palette_update() in drawing.c, by way of settings_accent_rgb and settings_band_rgb
+// the surfaces drawing.c paints for a stored counting down color, by way of settings_accent_rgb
+// and settings_band_rgb: the band is only drawn in coarse mode, so outside it the ring stands in
 struct palette { uint32_t ring, center, band, back; };
 static struct palette palette_for(uint32_t stored, bool coarse) {
-  if (!coarse) {
-    const uint32_t ring = (stored == 0x000000 || stored == 0xFFFFFF) ? TIMER_COLOR_DEFAULT : stored;
-    return (struct palette){ring, 0xFFFFFF, ring, 0x000000};
-  }
-  uint32_t ring = 0, band = 0;
-  for (unsigned i = 0; i < ARRAY_SIZE(COARSE_MOVES_FIXTURE); i++) {
-    if (COARSE_MOVES_FIXTURE[i][0] == stored) { ring = COARSE_MOVES_FIXTURE[i][1]; }
-  }
-  for (unsigned i = 0; i < ARRAY_SIZE(COARSE_PAIRS_FIXTURE); i++) {
-    if (COARSE_PAIRS_FIXTURE[i][0] == ring) { band = COARSE_PAIRS_FIXTURE[i][1]; }
-  }
-  return (struct palette){ring, 0xFFFFFF, band, 0x000000};
+  settings_data.timer_rgb = stored;
+  settings_data.ten_second_above_sec = coarse ? 20 : SETTINGS_NEVER;
+  const uint32_t ring = settings_accent_rgb(false);
+  return (struct palette){ring, 0xFFFFFF, coarse ? settings_band_rgb(false) : ring, 0x000000};
 }
 
 int main(void) {

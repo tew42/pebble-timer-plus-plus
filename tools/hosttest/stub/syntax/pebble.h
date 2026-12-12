@@ -1,6 +1,6 @@
-// Host stub of the rest of pebble.h: declarations only, enough for a syntax pass over the two
-// files the harness cannot otherwise touch -- main.c and drawing.c. Nothing here is called, so
-// nothing needs a body; the point is to let the compiler check what the SDK build would check.
+// Host stub of the rest of pebble.h: declarations only, enough for a syntax pass over main.c and
+// drawing.c, letting the compiler check what the SDK build would check. The tests which run those
+// two files take their bodies from stub/app.c.
 #pragma once
 #include_next <pebble.h>
 #include <time.h>

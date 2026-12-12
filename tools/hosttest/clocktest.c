@@ -1,99 +1,95 @@
-// Why timer.c now reads the clock once: the expression it replaced read epoch() three times and
-// the C standard does not fix the order, so a single millisecond of skew could flip a branch.
+// The footer's projected finish time, from the real drawing.c: a paused countdown projects its end
+// from now, less any instant start credit standing; a timer edited after a held alert keeps the
+// end its original start gives; anything else shows the clock as it is.
+#define _POSIX_C_SOURCE 200809L //< setenv and tzset, so the footer is read in UTC
+#include "utility.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <string.h>
+#include "app.h"
+
+static uint64_t fake_now_ms = 1700000000000ULL; // 22:13:20 UTC
+uint64_t epoch(void) { return fake_now_ms; }
+
+#include "settings.c"
+#include "timer.c"
+#include "drawing.c"
+
+// what drawing.c asks of main.c
+static int64_t credit_ms;
+int64_t main_instant_credit_ms(void) { return credit_ms; }
+bool main_is_peeking(void) { return false; }
+Field main_get_field(void) { return FieldSec; }
+// and of animation.c, which nothing here needs to run
+void animation_rect_start(GRect *target, GRect to, uint32_t duration, AnimationCurve curve) {
+  (*target) = to;
+}
+void animation_int16_start(int16_t *target, int16_t to, uint32_t duration, AnimationCurve curve) {
+  (*target) = to;
+}
+void animation_int16_bounce(int16_t *target, int16_t peak, uint32_t out_ms, uint32_t back_ms,
+                            uint32_t delay_ms) {}
+void animation_int16_shake(int16_t *target, int16_t amplitude, uint32_t leg_ms) {}
+void animation_stop(void *target) {}
+void animation_stop_all(void) {}
+void animation_initialize(Layer *layer) {}
+
 static int failures = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); failures++; } } while (0)
 
-static int64_t g_length, g_start;
-
-// The old timer_get_value_ms(): a, b, c are the three separate epoch() reads, in evaluation order
-static int64_t old_value_ms(int64_t c, int64_t a, int64_t b) {
-  int64_t v = g_length - c + (((g_start + a - 1) % b) + 1);
-  return v < 0 ? -v : v;
+static const char *footer(void) {
+  prv_render_footer_text(NULL, GRect(0, 0, 200, 228));
+  return stub_drawn_text;
 }
-// The new one: timer_is_paused() is start_ms <= 0, and the clock is read once
-static int64_t new_signed_ms(int64_t now) {
-  if (g_start <= 0) { return g_length + g_start; }
-  return g_length - (now - g_start);
-}
-static int64_t new_value_ms(int64_t now) {
-  const int64_t v = new_signed_ms(now);
-  return v < 0 ? -v : v;
+static void timer_of(int64_t length_ms) {
+  timer_reset();
+  timer_increment(length_ms, false);
 }
 
 int main(void) {
-  const int64_t E = 1788652800000LL;             // a plausible wall clock, in ms
-  const int64_t skews[] = {-1, 0, 1};            // ms between the three reads
-  const int64_t lengths[] = {0, 60000, 3600000};
-  // start_ms: running (an epoch), paused (negative elapsed), and the degenerate freshly-reset 0
-  const int64_t starts[] = {E - 5000, E - 1, -5000, -1, 0};
+  setenv("TZ", "UTC", 1);
+  tzset();
 
-  printf("with every read identical, the old and new forms agree exactly:\n");
-  for (unsigned l = 0; l < 3; l++) {
-    for (unsigned st = 0; st < 5; st++) {
-      g_length = lengths[l]; g_start = starts[st];
-      CHECK(old_value_ms(E, E, E) == new_value_ms(E),
-            "length %lld start %lld: old %lld new %lld", (long long)g_length, (long long)g_start,
-            (long long)old_value_ms(E, E, E), (long long)new_value_ms(E));
-    }
-  }
-  if (!failures) { printf("  ok: 15 combinations\n"); }
+  printf("a paused countdown projects its end from now:\n");
+  timer_of(5 * MSEC_IN_MIN);
+  CHECK(!strcmp(footer(), "22:18"), "5:00 from 22:13:20 should end 22:18, got %s", footer());
+  printf("  5:00 at 22:13:20 ends %s\n", footer());
 
-  printf("\nunder skew the old form breaks and the new one cannot:\n");
-  int old_broken = 0;
-  for (unsigned l = 0; l < 3; l++) {
-    for (unsigned st = 0; st < 5; st++) {
-      for (unsigned i = 0; i < 3; i++) {
-        for (unsigned j = 0; j < 3; j++) {
-          g_length = lengths[l]; g_start = starts[st];
-          const int64_t truth = new_value_ms(E);
-          // the three reads land within a millisecond of each other, in any order
-          const int64_t got = old_value_ms(E, E + skews[i], E + skews[j]);
-          if (got > truth + 10 || got < truth - 10) {
-            if (!old_broken) {
-              printf("  old form, length %lld start %lld, reads E%+lld and E%+lld:\n",
-                     (long long)g_length, (long long)g_start, (long long)skews[i],
-                     (long long)skews[j]);
-              printf("    expected ~%lld ms, got %lld ms", (long long)truth, (long long)got);
-              uint16_t hr = got / 3600000, mn = got % 3600000 / 60000;
-              printf("  -> renders \"%u:%02u:...\"\n", hr, mn);
-            }
-            old_broken++;
-          }
-          // the new form takes one reading, so skew cannot reach it at all
-          CHECK(new_value_ms(E + skews[i]) <= truth + 1 && new_value_ms(E + skews[i]) >= truth - 1,
-                "new form moved by more than the skew at length %lld start %lld",
-                (long long)g_length, (long long)g_start);
-        }
-      }
-    }
-  }
-  CHECK(old_broken > 0, "the old form did not break, so this test proves nothing");
-  printf("  old form wrong in %d of 135 skew combinations; new form never\n", old_broken);
+  printf("\nless the instant start credit the start will be given:\n");
+  credit_ms = 30000;
+  CHECK(!strcmp(footer(), "22:17"), "5:00 credited 0:30 should end 22:17, got %s", footer());
+  printf("  credited 0:30 it ends %s\n", footer());
+  // a credit beyond the length projects an end already past, which is where the start lands it
+  credit_ms = 6 * MSEC_IN_MIN;
+  CHECK(!strcmp(footer(), "22:12"), "5:00 credited 6:00 should end 22:12, got %s", footer());
+  credit_ms = 0;
 
-  // report which start_ms values are fragile: both are "just started" states, which is where the
-  // flash was seen. dividend and divisor sit within a millisecond of each other exactly there.
-  printf("\nwhich start_ms values the old form breaks on:\n");
-  for (unsigned st = 0; st < 5; st++) {
-    g_length = 0; g_start = starts[st];
-    const int64_t truth = new_value_ms(E);
-    int64_t worst = 0;
-    for (unsigned i = 0; i < 3; i++) {
-      for (unsigned j = 0; j < 3; j++) {
-        const int64_t err = old_value_ms(E, E + skews[i], E + skews[j]) - truth;
-        if (err > worst || -err > worst) { worst = err > 0 ? err : -err; }
-      }
-    }
-    const char *what = (starts[st] == 0)            ? "freshly reset, or rewound"
-                       : (starts[st] > E - 1000)    ? "started a millisecond ago"
-                       : (starts[st] > 0)           ? "running"
-                                                    : "paused";
-    printf("  start_ms %-14lld worst error %13lld ms  (%s)\n", (long long)g_start,
-           (long long)worst, what);
-  }
+  printf("\nanything but a paused countdown shows the clock as it is:\n");
+  timer_toggle_play_pause(); // running: the credit has been spent by now
+  credit_ms = 30000;
+  CHECK(!strcmp(footer(), "22:13"), "a running countdown should show 22:13, got %s", footer());
+  credit_ms = 0;
+  timer_reset();
+  timer_toggle_play_pause();
+  fake_now_ms += 100000;
+  timer_toggle_play_pause(); // a paused stopwatch run of 1:40
+  CHECK(!strcmp(footer(), "22:15"), "a paused stopwatch should show 22:15, got %s", footer());
+  fake_now_ms -= 100000;
+  printf("  ok\n");
 
-  printf(failures ? "\n%d FAILURES\n" : "\nreading the clock once is what fixes it\n", failures);
+  printf("\nan edit after a held alert ends on the original schedule:\n");
+  timer_of(MSEC_IN_MIN);
+  timer_toggle_play_pause(); // started at 22:13:20
+  fake_now_ms += 3 * MSEC_IN_MIN;
+  timer_rewind(true); // select at a held alert, three minutes on
+  CHECK(timer_get_origin_ms(), "the rewind should have kept the start");
+  CHECK(!strcmp(footer(), "22:14"), "1:00 from 22:13:20 should end 22:14, got %s", footer());
+  timer_increment(5 * MSEC_IN_MIN, false);
+  CHECK(!strcmp(footer(), "22:19"), "6:00 from 22:13:20 should end 22:19, got %s", footer());
+  printf("  ended %s, reckoned from 22:13:20 at 22:16:20\n", footer());
+  fake_now_ms -= 3 * MSEC_IN_MIN;
+
+  printf(failures ? "\n%d FAILURES\n" : "\nthe footer projects the finish\n", failures);
   return failures != 0;
 }

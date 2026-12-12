@@ -68,6 +68,9 @@ extern int32_t stub_persist_last_int; //< the last value handed to persist_write
 extern int32_t stub_persist_stored_int;
 extern uint8_t stub_persist_stored[64];
 extern size_t stub_persist_stored_size;
+// and what is stored under one key in particular, ahead of the two above, for a test which
+// launches more than one module; forgotten by stub_reset
+void stub_persist_put(uint32_t key, int32_t value, const void *data, size_t size);
 extern void (*stub_timer_cb)(void *);
 extern int stub_timer_cancels;
 extern bool stub_timer_pending;
