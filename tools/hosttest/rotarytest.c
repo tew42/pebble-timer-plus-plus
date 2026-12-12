@@ -42,7 +42,7 @@ static int failures = 0;
     if (!(c)) { printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); failures++; }                \
   } while (0)
 
-static int clicks, swipes, liftoffs;
+static int clicks, swipes;
 static int hold_hints, hold_fires, hold_cancels;
 static RotarySwipeDirection last_dir;
 
@@ -54,9 +54,8 @@ static void on_hold(RotaryHoldEvent e, void *c) {
   else { hold_cancels++; }
 }
 static void on_swipe(RotarySwipeDirection d, void *c) { (void)c; swipes++; last_dir = d; }
-static void on_liftoff(int cl, int deg, void *c) { (void)cl; (void)deg; (void)c; liftoffs++; }
 static void reset(void) {
-  clicks = swipes = liftoffs = 0;
+  clicks = swipes = 0;
   hold_hints = hold_fires = hold_cancels = 0;
 }
 
@@ -105,7 +104,6 @@ int main(void) {
   cfg.on_click = on_click;
   cfg.on_hold = on_hold;
   cfg.on_swipe = on_swipe;
-  cfg.on_liftoff = on_liftoff;
   rotary_kit_set_window_config(stub_top_window, &cfg);
   CHECK(stub_touch_handler != NULL, "registering a window did not subscribe to the touch service");
 
@@ -159,7 +157,7 @@ int main(void) {
   reset();
   line(CX + 40, CY, CX + 60, CY, 10, 100);
   CHECK(swipes == 0, "20px is under the 30px minimum");
-  CHECK(liftoffs == 1, "it left the dead zone, so it is a rotation liftoff rather than a tap");
+  CHECK(clicks == 0 && hold_fires == 0, "and it is no detent or hold either");
 
   printf("starting in the hole and flicking out still counts:\n");
   reset();
@@ -239,7 +237,7 @@ int main(void) {
   CHECK(hold_fires == 1, "expected the hold to fire, got %d", hold_fires);
   CHECK(hold_cancels == 0, "a hold which fired was not canceled");
   emit(TouchEvent_Liftoff, 0, 0);
-  CHECK(liftoffs == 0, "the liftoff which ends a fired hold should mean nothing");
+  CHECK(swipes == 0 && clicks == 0, "the liftoff which ends a fired hold should mean nothing");
   CHECK(hold_cancels == 0, "and it is not a cancel either");
 
   printf("moving off the spot cancels it, and the hint is taken back:\n");

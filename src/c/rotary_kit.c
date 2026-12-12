@@ -544,8 +544,6 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
                 if (s_cfg.on_swipe) {
                     s_cfg.on_swipe(direction, s_cfg.context);
                 }
-            } else if (s_cfg.on_liftoff) {
-                s_cfg.on_liftoff(s_click_count, (int)s_total_hd / 2, s_cfg.context);
             }
 
             // Reset gesture state.
@@ -577,7 +575,6 @@ RotaryConfig rotary_kit_default_config(void) {
         .hold_hint_ms      = 150,
         .hold_slop_px      = 10,
         .on_click          = NULL,
-        .on_liftoff        = NULL,
         .on_hold           = NULL,
         .on_swipe          = NULL,
         .context           = NULL,
