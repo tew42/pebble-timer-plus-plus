@@ -298,8 +298,7 @@ static void prv_idle_expire(void *data) {
   // to mean onto the watchface. This is the only thing watching for that, and it has to be: a
   // finger resting on the ring arms no hold, so no hint fires, and it turns no detents unless it
   // moves a whole 24 degrees -- it produces no callbacks at all for as long as it sits there.
-  // Only rotary_kit_in_progress() sees it. The host harness has no touch service, so this branch
-  // is the one part of the auto-close controltest.c cannot reach.
+  // Only rotary_kit_in_progress() sees it.
   if (left_ms <= 0 && rotary_kit_in_progress()) {
     left_ms = INSTANT_DEFER_MS;
   }
