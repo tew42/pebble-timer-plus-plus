@@ -1,4 +1,4 @@
-// rotary_kit.c — RotaryKit implementation
+// rotary_kit.c: RotaryKit implementation
 // See rotary_kit.h for documentation.
 
 #include "rotary_kit.h"
@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 
 // Lookup table: atan in half-degrees for the first octant.
-// Index i maps (opposite/adjacent * 45) → half-degree angle [0..90].
+// Index i maps (opposite/adjacent * 45) to half-degree angle [0..90].
 static const int8_t s_atan_table[46] = {
      0,  3,  5,  8, 10, 13, 15, 18, 20, 23,
     25, 27, 30, 32, 35, 37, 39, 41, 44, 46,
@@ -22,30 +22,18 @@ static bool s_active = false;
 // ---------------------------------------------------------------------------
 // Rotation acceleration
 //
-// The multiplier follows how fast the wheel is being turned right now rather than how far it has
-// been turned altogether. For a value dial that is the difference between a control which can be
-// corrected and one which cannot: slowing down restores fine control at once, and reversing to
-// take back an overshoot passes through zero speed on the way, so it winds itself down. Measuring
-// distance instead -- which is what a scroll list wants -- meant a reversal added to the total
-// like everything else and the multiplier only ever grew.
-//
-// Speed is smoothed. Position updates are interrupt-driven and irregular, so one short interval
-// between two of them reads as hundreds of degrees a second on its own. The thresholds have
-// hysteresis as well, so a turn sitting near one cannot flap between two pitches.
+// The multiplier follows how fast the wheel is being turned. Speed is smoothed, since position
+// updates are irregular and one short interval alone reads as a spike, and the thresholds have
+// hysteresis so a turn near one cannot flap between two pitches.
 //
 // Configurable via RotaryConfig: accel_upshift_dps, accel_downshift_dps, accel_max_level.
 // Set accel_upshift_dps = 0 to disable.
 // ---------------------------------------------------------------------------
 
-// Largest shift the multiplier may be built from. accel_max_level is caller supplied, and
-// "1 << level" is undefined for a count outside [0, 31]: ARM's LSL yields 0 for any count of 32
-// or more, which would leave the multiplier at zero for the division just below it to fall over
-// on. Clamping here keeps a nonsense config merely useless rather than fatal.
+// Cap on the caller-supplied accel_max_level, since a shift outside [0, 31] is undefined
 #define ACCEL_MAX_SHIFT 15
 
-// Weight given to the newest speed sample, out of ACCEL_SPEED_EMA_DEN. Responsive enough that
-// slowing down is felt within a couple of samples, smooth enough that one short interval between
-// position updates cannot spike the multiplier on its own.
+// Weight given to the newest speed sample, out of ACCEL_SPEED_EMA_DEN
 #define ACCEL_SPEED_EMA_NUM 3
 #define ACCEL_SPEED_EMA_DEN 4
 
@@ -74,20 +62,9 @@ static RotaryConfig *prv_find_window_config(Window *window) {
 //
 // A swipe is a fast, straight flick which crosses the middle of the wheel.
 //
-// The first three thresholds are the platform's own rather than guesses.
-// SWIPE_MIN_LENGTH_PX and SWIPE_MAX_DURATION_MS are public macros in the
-// firmware's applib/ui/recognizer/swipe.h, exposed there so that code outside
-// the recognizer can size paths from the same numbers it enforces, and the
-// straightness rule is the one swipe.c applies: once a path has committed, its
-// minor-axis projection must stay within half the major axis.
-//
-// The fourth condition is this library's, and it is the one the platform's
-// recognizer cannot express: the path must pass through the dead zone. The
-// wheel is an annulus and the dead zone is its hole, so requiring a swipe to
-// traverse the hole makes turning and swiping disjoint by geometry rather than
-// by tuning. It is needed because the straightness cone above accepts an arc of
-// up to about 53 degrees: without it a brisk flick along the rim -- an ordinary
-// nudge of the wheel -- reads as a perfectly good swipe.
+// The length, duration and straightness thresholds match the firmware's own swipe recognizer
+// (applib/ui/recognizer/swipe.h and swipe.c). The path must also pass through the dead zone,
+// which keeps a brisk flick along the rim from reading as a swipe.
 // ---------------------------------------------------------------------------
 
 #define SWIPE_MIN_LENGTH_PX       30  // minimum travel along the major axis
@@ -98,8 +75,6 @@ static RotaryConfig *prv_find_window_config(Window *window) {
 #define HD_PER_RADIAN 115
 
 // Radial movement below this is a finger settling rather than a direction, and never latches.
-// It has room to be generous: a detent needs 24 degrees of arc, which is 36px at the rim on
-// emery, while a swipe across the middle collapses the radius by far more than this.
 #define RADIUS_LATCH_MIN_PX 12
 
 // ---------------------------------------------------------------------------
@@ -185,8 +160,7 @@ static int16_t prv_angle_delta_hd(int16_t from, int16_t to) {
     return delta;
 }
 
-// Milliseconds since the epoch. Local rather than borrowed from the app, so this file stays
-// droppable into another project.
+// Milliseconds since the epoch. Local, so this file stays droppable into another project.
 static uint64_t prv_now_ms(void) {
     time_t         sec;
     const uint16_t ms = time_ms(&sec, NULL);
@@ -219,11 +193,9 @@ static int32_t prv_radius(int16_t x, int16_t y) {
     return prv_isqrt(dx * dx + dy * dy);
 }
 
-// A turn holds its radius; a translation collapses it toward the center and grows it out the
-// other side. Once the radial change has outrun the arc actually traveled, the gesture is a
-// translation, and rotation stops for the rest of it -- which is what stops a swipe emitting
-// detents on its way across. Measured from where rotation began rather than from Touchdown, so
-// that starting in the dead zone and moving out onto the wheel still turns it.
+// A turn holds its radius; a translation changes it. Once the radial change has outrun the arc
+// actually traveled, the gesture is a translation and rotation stops for the rest of it.
+// Measured from where rotation began, so a gesture starting in the dead zone still turns it.
 static bool prv_radius_latch_fires(int32_t radius_now) {
     int32_t dr = radius_now - s_rot_radius;
     if (dr < 0) {
@@ -236,9 +208,7 @@ static bool prv_radius_latch_fires(int32_t radius_now) {
     return dr > arc_px;
 }
 
-// Fold the newest sample into the smoothed speed and move the multiplier to match it. Level L is
-// entered at accel_upshift_dps << (L-1) and left again below accel_downshift_dps << (L-1), so
-// both thresholds double alongside the multiplier they gate.
+// Fold the newest sample into the smoothed speed and move the multiplier to match it.
 static void prv_update_accel(int16_t abs_delta_hd, uint32_t dt_ms) {
     if (s_cfg.accel_upshift_dps <= 0) {
         s_accel_level = 0;
@@ -278,9 +248,8 @@ static RotarySwipeDirection prv_swipe_direction(int32_t dx, int32_t dy) {
     return dy >= 0 ? RotarySwipeDirection_Down : RotarySwipeDirection_Up;
 }
 
-// Fail a swipe the moment its path wanders or outstays its welcome, as the platform's recognizer
-// does, rather than judging only the endpoints: a path which strays and comes back should not be
-// rescued by where it happens to finish.
+// Fail a swipe the moment its path strays or runs too long, as the platform's recognizer does,
+// so a path which strays and comes back is not rescued by its endpoint.
 static void prv_swipe_track(int16_t x, int16_t y) {
     if (s_swipe_failed) {
         return;
@@ -381,7 +350,7 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
         case TouchEvent_Touchdown: {
             s_finger_down = true;
 
-            // Look up the top window's config — this snapshot drives the whole gesture.
+            // Look up the top window's config; this snapshot drives the whole gesture.
             Window       *top = window_stack_get_top_window();
             RotaryConfig *cfg = top ? prv_find_window_config(top) : NULL;
             s_cfg_valid       = (cfg != NULL);
@@ -399,9 +368,7 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
             s_swipe_failed       = false;
             prv_hold_cancel();
             s_hold_fired         = false;
-            // Acceleration is scoped to the gesture. Carrying a multiplier across a liftoff meant
-            // the first detent of the next turn could be worth eight steps, having been earned by
-            // a turn which was already over.
+            // Acceleration is scoped to the gesture.
             s_speed_dps          = 0;
             s_accel_level        = 0;
             s_last_threshold_hd  = 0;
@@ -443,8 +410,7 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
                 s_entered_centre = true;
             }
 
-            // A hold is a finger put down and kept still. Past the slop it is a gesture going
-            // somewhere, whatever it turns out to be.
+            // Past the slop it is no longer a hold.
             if (s_hold_armed) {
                 const int32_t hdx = event->x - s_down_pt.x;
                 const int32_t hdy = event->y - s_down_pt.y;
@@ -473,8 +439,7 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
             s_accumulated_hd += delta;
             s_total_hd += delta < 0 ? -delta : delta;
 
-            // Decide what kind of gesture this is before letting it emit anything. A swipe which
-            // has already crossed onto the wheel must not leave detents behind it.
+            // Latch before emitting anything, so a swipe crossing the wheel leaves no detents.
             if (prv_radius_latch_fires(prv_radius(event->x, event->y))) {
                 s_translating    = true;
                 s_accumulated_hd = 0;
@@ -488,27 +453,20 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
                 s_last_sample_ms = now_ms;
             }
 
-            // Threshold shrinks as the level rises → more detents per degree, every one of them
-            // still worth a single step, so no value is skipped on the way past.
+            // Threshold shrinks as the level rises: more detents per degree, each still one step.
             int16_t threshold_hd = (int16_t)((s_cfg.degrees_per_click * 2) >> s_accel_level);
             if (threshold_hd < 1) {
                 threshold_hd = 1;
             }
 
-            // Carry the part-detent across a change of pitch as the fraction it is, rather than
-            // as a count of half-degrees. Left alone, a remainder banked at the coarse pitch is
-            // most of a detent at the fine one, and the moment the level rose it would be handed
-            // straight back as a burst of steps the finger never traveled.
+            // Rescale the part-detent across a change of pitch, or a remainder banked at the
+            // coarse pitch pays out as a burst of steps at the fine one.
             if (s_last_threshold_hd > 0 && threshold_hd != s_last_threshold_hd) {
                 s_accumulated_hd = s_accumulated_hd * threshold_hd / s_last_threshold_hd;
             }
             s_last_threshold_hd = threshold_hd;
 
-            // The first detent of a gesture comes at half the arc. A detent boundary should fall
-            // where the digit changes, and seeding it half a pitch in puts the step in the middle
-            // of the arc which earns it instead of a whole pitch past it -- otherwise the wheel
-            // feels dead for the first 24° of every gesture and the value trails the finger by a
-            // step for the rest of it.
+            // The first detent of a gesture comes at half the arc, so each step falls mid-arc.
             for (;;) {
                 const int16_t step_hd =
                     (s_click_count == 0) ? (int16_t)((threshold_hd + 1) / 2) : threshold_hd;
@@ -531,9 +489,8 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
                 break;
             }
 
-            // The gesture ends at the last position update rather than at the liftoff
-            // coordinates: the digitizer reports finger-up at (0, 0), which is why the platform's
-            // own recognizers ignore them too.
+            // The swipe is judged at the last position update: the digitizer reports finger-up
+            // at (0, 0).
             const bool hold_fired = s_hold_fired;
             prv_hold_cancel();
 

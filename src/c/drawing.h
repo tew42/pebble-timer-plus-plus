@@ -12,11 +12,8 @@
 #include <pebble.h>
 
 //! Hop the selected digits, and stretch the focus box after them
-//! Both are displacements the render adds on top, not changes to the rects the layout owns, so a
-//! layout which is moving those rects carries on doing it while the hop rides over it. The next
-//! draw state change sends the hop home again, over the same durations that layout uses.
-//! It stays with the field which was selected when it started, which is why it has to be asked
-//! for after the refresh that takes the press into account, not before.
+//! Both are displacements added on top of the layout's rects. The hop stays with the field selected
+//! when it started, so call this after the refresh that takes the press into account.
 //! @param upward Animate the bounce upward or downward
 void drawing_start_bounce_animation(bool upward);
 
@@ -30,9 +27,7 @@ void drawing_start_reset_animation(void);
 void drawing_stop_reset_animation(void);
 
 //! Get the radius of the progress ring
-//! The ring is the outermost thing drawn, so it is what the touch dead zone is sized against:
-//! the wheel wants to be turned around the ring, and the digits inside it are a target of their
-//! own. Exposed rather than recomputed in main.c so the two cannot drift apart.
+//! The ring is the outermost thing drawn, so main.c sizes the touch dead zone against it.
 //! @return The ring radius in pixels, scaled for the display
 int16_t drawing_ring_radius(void);
 
@@ -46,8 +41,7 @@ void drawing_render(Layer *layer, GContext *ctx);
 void drawing_update(void);
 
 //! Update the drawing state, animating the progress ring to its new position
-//! For jumps the user caused, where snapping would be abrupt; scheduled refreshes use
-//! drawing_update() and never animate
+//! For jumps the user caused; scheduled refreshes use drawing_update()
 void drawing_update_animated(void);
 
 //! Initialize the singleton drawing data

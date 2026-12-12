@@ -13,8 +13,7 @@
 #pragma once
 #include <pebble.h>
 
-//! Character which renders as a placeholder for a digit that is not being displayed.
-//! Drawn as the bottom bar of a digit, at a digit's width so substituting it never reflows text.
+//! Character drawn as a digit's bottom bar, at a digit's width, in place of a hidden digit
 #define TEXT_RENDER_PLACEHOLDER_CHAR '_'
 
 //! Gets the bounds of a certain text string at a certain font size
@@ -28,12 +27,11 @@ GRect text_render_get_content_bounds(char *buff, int16_t font_size);
 int16_t text_render_get_max_font_size(char *buff, GRect size);
 
 //! Renders the LECO font onto a drawing context at a certain font size
-//! No app caller: the app draws through text_render_draw_scalable_text, which sizes the text
-//! to a rectangle. This is the seam glyphtest rasterizes through, at a size of its own.
+//! The app itself draws through text_render_draw_scalable_text.
 //! @param ctx The GContext onto which to draw the text
 //! @param buff The text buffer to draw
 //! @param font_size The font size at which to draw the text
-//! @param position The upper right corner of where to begin drawing from
+//! @param position The left edge and vertical center of the text
 void text_render_draw_text(GContext *ctx, char *buff, int16_t font_size, GPoint position);
 
 //! Renders the LECO font at the largest possible size that will fit within a certain size rectangle

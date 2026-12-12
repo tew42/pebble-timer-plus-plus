@@ -6,8 +6,7 @@
 //! TEXT_RENDER_PLACEHOLDER_CHAR. Settings arrive from a Clay configuration page and are cached in
 //! persistent storage.
 //!
-//! Everything here works on the value the digits show, timer_get_display_ms(), so a change of
-//! cadence lands on a boundary between two shown times rather than inside one.
+//! Everything here works on the value the digits show, timer_get_display_ms().
 //!
 //! @author Thomas Winkler (tew42)
 //! @date September 3, 2026
@@ -19,28 +18,21 @@
 //! Threshold value meaning "never use this update mode"
 #define SETTINGS_NEVER 255
 
-//! Smallest thresholds the configuration page may select.
-//! The host tests hold these to the options src/pkjs/config.json offers: an option below these
-//! would be silently rejected on arrival, leaving a setting the configuration page offers but the
-//! watch ignores.
+//! Smallest thresholds the configuration page may select; values outside these bounds are
+//! rejected on arrival, so they must cover the options in src/pkjs/config.json
 #define SETTINGS_TEN_SECOND_MIN_SEC 20
 #define SETTINGS_MINUTE_MIN_MIN 1
 //! Largest thresholds the configuration page may select
 #define SETTINGS_TEN_SECOND_MAX_SEC 120
 #define SETTINGS_MINUTE_MAX_MIN 10
 //! Bounds on the instant start window, in seconds, SETTINGS_NEVER meaning the feature is off.
-//! The window is two things at once: how long the app waits at zero before starting the stopwatch
-//! by itself, and the most it will ever back-date a start by. Keeping them one number keeps the
-//! credit bounded, which matters because the first press calls off the wait but keeps the credit.
-//! These must match the options in src/pkjs/config.json.
+//! The window is both how long the app waits at zero before starting the stopwatch by itself and
+//! the most it will back-date a start by. These must match the options in src/pkjs/config.json.
 #define SETTINGS_INSTANT_START_MIN_SEC 5
 #define SETTINGS_INSTANT_START_MAX_SEC 10
 
-//! Accent colors, as 0xRRGGBB, one for each counting direction. Both default to the green this
-//! app has always used, which is in both palettes. Setting the two apart is what makes
-//! the counting directions distinguishable, and makes a timer running past zero change color as
-//! it turns into a stopwatch.
-//! These must match the defaults in src/pkjs/config.json.
+//! Default accent colors, as 0xRRGGBB, one for each counting direction; the green is in both
+//! palettes. These must match the defaults in src/pkjs/config.json.
 #define SETTINGS_TIMER_RGB_DEFAULT 0x00FF00  //< GColorGreen
 #define SETTINGS_CHRONO_RGB_DEFAULT 0x00FF00 //< GColorGreen, the same until it is changed
 
@@ -66,23 +58,21 @@ uint32_t settings_refresh_step_ms(int64_t value_ms);
 //! @return True if instant start is on, in which case window_ms was written
 bool settings_instant_start_ms(uint32_t *window_ms);
 
-//! Get whether a timer run past zero carries on as a stopwatch, the app's behavior from the start.
-//! Off, the alert is held for five minutes instead, and select there hands the length back for
-//! editing with the run's start kept, so a start from the edit finishes on the original schedule.
+//! Get whether a timer run past zero carries on as a stopwatch
+//! Off, the alert is held for five minutes instead, and select then hands the length back for
+//! editing with the run's start kept.
 //! @return True unless the configuration page has switched it off
 bool settings_overrun_chrono(void);
 
 //! Get whether either coarse update mode is switched on, which decides the palette
-//! Both palettes put black behind the ring and white in the center. Coarse mode adds a band,
-//! and offers only the 24 accents chosen to stand off it and the black, each with a band of its
-//! own; without it the accent may be anything but black or white.
+//! Coarse mode adds a band and offers only 24 accents, each with a band of its own; otherwise the
+//! accent may be anything but black or white.
 //! @return True if either threshold is set to something other than SETTINGS_NEVER
 bool settings_coarse(void);
 
 //! Get the accent color for one of the two counting directions, moved into the palette in force
-//! A stored color coarse mode does not offer, picked without it or before there were palettes,
-//! comes back as the nearest of its 24 by hue first and lightness second, the same move the
-//! configuration page makes; black and white come back as the default in either palette.
+//! In coarse mode a color outside its 24 comes back as the nearest of them, by hue then lightness,
+//! as the configuration page does; black and white come back as the default in either palette.
 //! @param chrono True when counting up, which has its own color
 //! @return The color as 0xRRGGBB, ready for GColorFromHEX
 uint32_t settings_accent_rgb(bool chrono);

@@ -54,8 +54,7 @@ static const int8_t LECO_POINTS_Y[] = {
 static const int8_t LECO_COLON_OFFSETS[] = {-4, 8};
 // offsets into point data for the start of every character padded with the count
 static const uint8_t LECO_OFFSETS[] = {0, 10, 20, 34, 46, 56, 70, 82, 90, 104, 116, 120, 124};
-// width of each character
-// the placeholder is a digit's bottom bar, and must keep a digit's width so masking never reflows
+// width of each character; the placeholder keeps a digit's width so masking never reflows
 static const int8_t LECO_WIDTHS[] = {14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 4, 14};
 static const uint8_t LECO_PLACEHOLDER_INDEX = 11;
 
@@ -83,9 +82,7 @@ static void prv_draw_character(GContext *ctx, GPath *path, char character, int16
   uint8_t char_idx = prv_get_character_index(character);
   uint8_t start_offset = LECO_OFFSETS[char_idx];
   uint8_t end_offset = LECO_OFFSETS[char_idx + 1];
-  // The widest glyph is exactly LECO_MAX_POINTS points, so the caller's array has no headroom:
-  // one glyph gaining a point would write past the end of it. Clamp rather than trust the tables
-  // and the bound to stay in step.
+  // the widest glyph fills the caller's LECO_MAX_POINTS array exactly, so clamp
   path->num_points = end_offset - start_offset;
   if (path->num_points > (uint32_t)LECO_MAX_POINTS) {
     path->num_points = (uint32_t)LECO_MAX_POINTS;
@@ -123,7 +120,6 @@ static void prv_draw_text(GContext *ctx, char *buff, int16_t font_size, GPoint p
       .points = point_data,
       .offset = position,
   };
-  // loop over characters in buff until NUL character is reached
   for (uint8_t ii = 0; buff[ii] != '\0'; ii++) {
     prv_draw_character(ctx, &path, buff[ii], font_size);
     path.offset.x += kerning;
@@ -134,7 +130,7 @@ static int16_t prv_unscaled_text_width(char *buff) {
   int16_t total_width = 0;
   for (uint8_t ii = 0; buff[ii] != '\0'; ii++) {
     uint8_t char_idx = prv_get_character_index(buff[ii]);
-    total_width += LECO_WIDTHS[char_idx] + LECO_KERNING; // Always add kerning for legacy reasons
+    total_width += LECO_WIDTHS[char_idx] + LECO_KERNING; // trailing kerning included
   }
   return total_width;
 }
@@ -177,14 +173,11 @@ void text_render_draw_scalable_text(GContext *ctx, char *buff, GRect bounds) {
   if (buff == NULL || buff[0] == '\0' || bounds.size.w <= 0 || bounds.size.h <= 0) {
     return;
   }
-  // the largest size which stays within this rectangle, which is the same question
-  // text_render_get_max_font_size answers and used to be answered again here
   const int16_t font_size = text_render_get_max_font_size(buff, bounds);
   const int16_t total_width = prv_unscaled_text_width(buff);
   // center the text
   GPoint position;
   position.x = bounds.origin.x + (bounds.size.w - total_width * font_size / LECO_HEIGHT) / 2;
   position.y = bounds.origin.y + bounds.size.h / 2;
-  // draw the text onto the graphics context
   prv_draw_text(ctx, buff, font_size, position);
 }

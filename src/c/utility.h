@@ -22,9 +22,7 @@
 //! Fill GRect with "gray" on Aplite
 void graphics_fill_rect_grey(GContext *ctx, GRect rect);
 
-//! OR a lighter "gray" onto a GRect on Aplite
-//! Its set pixel is one of the two graphics_fill_rect_grey sets, so ORing this over that pattern
-//! leaves it alone while a quarter of the pixels appear anywhere darker
+//! OR a lighter "gray" onto a GRect on Aplite; it leaves graphics_fill_rect_grey's pattern alone
 void graphics_fill_rect_grey_light(GContext *ctx, GRect rect);
 #endif
 
@@ -32,7 +30,7 @@ void graphics_fill_rect_grey_light(GContext *ctx, GRect rect);
 #ifdef NDEBUG
 #define ASSERT(expression) ((void)0)
 #else
-//! Wrapped so it is one statement: a bare `if` would bind a following `else` to the assertion
+//! do/while keeps it one statement, so a following `else` is not bound to its `if`
 #define ASSERT(expression)                                                                         \
   do {                                                                                             \
     if (!(expression)) {                                                                           \

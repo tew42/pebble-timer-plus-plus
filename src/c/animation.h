@@ -2,8 +2,7 @@
 //! @brief The app's animations, on the firmware's animation service
 //!
 //! A thin layer over PropertyAnimation. Each animated value is addressed by its own pointer and
-//! carries one animation at a time, so the drawing code can start a move without holding a handle
-//! and cancel one without remembering what it started.
+//! carries one animation at a time.
 //!
 //! @author Eric D. Phillips
 //! @author Thomas Winkler (tew42) (moved onto the firmware's animation service)
@@ -28,10 +27,8 @@ void animation_rect_start(GRect *target, GRect to, uint32_t duration, AnimationC
 void animation_int16_start(int16_t *target, int16_t to, uint32_t duration, AnimationCurve curve);
 
 //! Send an integer out to a value and back to zero, as a single animation
-//! The two legs run in sequence, so the return starts exactly where the departure ended. That
-//! meeting point is passed in rather than read back: the service settles an animation's endpoints
-//! as it creates it, and at that moment the first leg has not moved anything yet. The return's
-//! own end is always zero, which is what makes this a displacement rather than a position.
+//! The peak is passed in because the service fixes an animation's endpoints when it creates it,
+//! before the first leg has moved anything.
 //! @param target The value to animate, which is also its identity
 //! @param peak Where the first leg ends, and so where the second begins
 //! @param out_ms The length of the first leg

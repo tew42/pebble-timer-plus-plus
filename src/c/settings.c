@@ -14,20 +14,16 @@
 #include <pebble.h>
 
 // AppMessage buffers: one tuple in for every setting the configuration page sends, two out to ask
-// for them. A dictionary is a byte of header, then seven bytes of header and the payload for each
-// tuple, and every setting the page sends is an integer, four bytes at its widest. An inbound
-// dictionary larger than the inbox is dropped whole, with no inbox-dropped handler registered to
-// say so, so every setting stops arriving at once: this has to grow with the page, and
-// settingstest counts the page's settings in config.json to hold it to that.
+// for them. A dictionary is a byte of header, then seven bytes of header and up to four of payload
+// per tuple. An inbound dictionary larger than the inbox is silently dropped whole, so
+// SETTINGS_PAGE_TUPLES must grow with the settings in config.json.
 #define SETTINGS_PAGE_TUPLES 6
 #define SETTINGS_INBOX_SIZE (1 + SETTINGS_PAGE_TUPLES * (7 + 4))
 #define SETTINGS_OUTBOX_SIZE 32
 
 // Persistent storage
-// Version 3 added the instant start window, version 4 a contrast mode, version 5 took it out again
-// and version 6 added the overrun toggle. Versions 3 to 5 have this same shape, so they are read;
-// any other mismatch discards what is stored, so the settings come back from the phone on the next
-// launch rather than being read as the wrong shape
+// Versions from PERSIST_SETTINGS_VERSION_COMPATIBLE on have this same shape, so they are read and
+// migrated; any other mismatch discards what is stored
 #define PERSIST_SETTINGS_VERSION 6
 #define PERSIST_SETTINGS_VERSION_COMPATIBLE 3
 #define PERSIST_SETTINGS_VERSION_KEY 91742
@@ -50,9 +46,8 @@ typedef struct {
   uint32_t timer_rgb;           //< Accent color while counting down
   uint32_t chrono_rgb;          //< Accent color while counting up
 } Settings;
-// both update modes default to off, so upgrading users see the display they had before, and
-// counting down keeps the color the app has always had; the overrun toggle is off only for a
-// fresh install, and prv_persist_read turns it on for one from before the toggle
+// the overrun toggle is off only for a fresh install; prv_persist_read turns it on for an install
+// from before the toggle
 static Settings settings_data = {
     .ten_second_above_sec = SETTINGS_NEVER,
     .minute_above_min = SETTINGS_NEVER,
@@ -65,22 +60,15 @@ static Settings settings_data = {
 // Called when new settings arrive from the phone
 static void (*settings_on_change)(void) = NULL;
 
-// Asking the phone for the settings on every launch, and how many goes to give it
-// The configuration page pushes what it saved when it closes, and that push is dropped when the
-// watch app is not running -- so a change made with the app closed would never arrive, and the
-// watch would go on using what it had until the page next happened to be opened while it was
-// running. The phone is the side which always holds the last save, so the watch asks it.
+// Asking the phone for the settings on every launch, and how many tries to give it
+// The page's own push on closing is lost if the app is not running then.
 #define SETTINGS_REQUEST_RETRIES 3
 #define SETTINGS_REQUEST_RETRY_MS 1000
 static AppTimer *request_timer = NULL;
 static uint8_t requests_left = 0;
 
-// Whether AppMessage is actually open. It can fail to open for want of memory -- the inbox buffer
-// is taken from the kernel heap, which this app has no say over -- and it reports that only in a
-// return value which was being discarded. A closed channel accepts no message and delivers none,
-// so retrying the request against one retries the wrong thing: the open is what has to be tried
-// again. Without that, a failure here meant the configuration page appeared to save and the watch
-// simply never heard about it, for the whole launch, with nothing said anywhere.
+// Whether AppMessage is actually open. Opening can fail for want of memory, and then it is the
+// open which has to be retried, not the request.
 static bool channel_open = false;
 
 static void prv_open_channel(void) {
@@ -102,18 +90,9 @@ static void prv_retry_request(void *data) {
   prv_request_settings();
 }
 
-// Give the request another go, if there is one left to give
-// The phone can easily be out of reach in the moment the app starts, and often is: a launch from
-// a wakeup happens whether or not anything is listening. A few more goes covers a phone which is
-// merely slow to answer, and giving up after that leaves the stored settings in force, which is
-// the right answer when there is no phone to ask.
-//
-// Shared, because a request can fail two ways and they are not the same event. AppMessage calls
-// the outbox-failed handler for a message it took and then could not deliver; a message it will
-// not take at all it reports in the return value and says nothing more about. Only the first used
-// to reach here, so an outbox which was busy, or which was never opened because app_message_open
-// had failed, dropped the request for the whole launch without consuming a retry or leaving a
-// trace -- and the watch then ran on stored settings, which is the gap this all exists to close.
+// Give the request another try, if there is one left; after that the stored settings stay
+// Called both from the outbox-failed handler and where AppMessage refuses a message outright,
+// which it reports only in a return value.
 static void prv_schedule_retry(void) {
   if (request_timer || requests_left == 0) {
     return;
@@ -128,8 +107,7 @@ static void prv_outbox_failed_handler(DictionaryIterator *iter, AppMessageResult
 }
 
 // Ask the phone to send the settings it has
-// The request carries the overrun choice, which a page saved before the toggle existed, or never
-// saved, knows nothing of: the phone keeps it as saved, so the page shows what the watch does.
+// The request carries the overrun choice, for the phone to keep where the page has saved none
 static void prv_request_settings(void) {
   DictionaryIterator *iter;
   if (!channel_open) {
@@ -153,9 +131,7 @@ static int64_t prv_threshold_ms(uint8_t threshold, int64_t unit_ms) {
 }
 
 // Get the refresh cadence at a certain shown value, coarsest mode first
-// A threshold applies at its own value, not a second past it. Counting up floors the shown value,
-// so an exclusive test would only take effect a second late and leave the finer cadence showing
-// for one interval; inclusive, the cadence changes on a label boundary in both directions.
+// A threshold applies at its own value, so the cadence changes on a shown boundary either way.
 static Cadence prv_cadence(int64_t value_ms) {
   const int64_t minute_at_ms = prv_threshold_ms(settings_data.minute_above_min, MSEC_IN_MIN);
   if (value_ms >= minute_at_ms) {
@@ -167,23 +143,14 @@ static Cadence prv_cadence(int64_t value_ms) {
     return (Cadence){
         .step_ms = 10 * MSEC_IN_SEC, .low_ms = ten_second_at_ms, .high_ms = minute_at_ms};
   }
-  // the coarser mode wins where the two thresholds overlap, exactly as the tests above order
-  // them, so a pair which overlaps simply leaves the finer of the two modes unused
+  // the coarser mode wins where the two thresholds overlap
   const int64_t finest_high_ms =
       (ten_second_at_ms < minute_at_ms) ? ten_second_at_ms : minute_at_ms;
   return (Cadence){.step_ms = MSEC_IN_SEC, .low_ms = 0, .high_ms = finest_high_ms};
 }
 
 // Whether two settings hold the same values
-// Field by field rather than memcmp, because Settings can carry padding between its byte fields and
-// its colors -- four byte fields leave none, but a fifth would bring it back -- and memcmp reads
-// it. That was safe here only by a chain of accidents: the structure is a file-scope object so its
-// padding starts zeroed, prv_persist_read copies named members out of the blob rather than
-// assigning the whole thing, and a struct assignment happens to carry padding on every toolchain
-// this builds with. Break any one of those -- most easily by reading flash straight into
-// settings_data, where the padding is whatever an older build wrote -- and every inbound message
-// looks like a change, which means a flash write and a redraw each time. Comparing the fields costs
-// nothing and depends on none of it.
+// Field by field, since memcmp would also compare any padding in Settings
 static bool prv_settings_equal(const Settings *a, const Settings *b) {
   return a->ten_second_above_sec == b->ten_second_above_sec &&
          a->minute_above_min == b->minute_above_min &&
@@ -217,11 +184,9 @@ static void prv_persist_read(void) {
   const bool migrating =
       (version >= PERSIST_SETTINGS_VERSION_COMPATIBLE && version < PERSIST_SETTINGS_VERSION);
   if (version != PERSIST_SETTINGS_VERSION && !migrating) {
-    // Nothing of a readable version is stored. An install from before the overrun toggle keeps the
-    // stopwatch it has always had, and only a fresh one starts with the held alarm; older settings
-    // or a stored timer say which this is. The choice is stored at once, because this launch will
-    // store a timer of its own when it closes, and a fresh install would look like an old one on
-    // the next launch.
+    // Nothing readable is stored. Older settings or a stored timer mean an install from before the
+    // overrun toggle, which keeps the stopwatch. Stored at once: this launch's own stored timer
+    // would make a fresh install look old on the next launch.
     if (persist_exists(PERSIST_SETTINGS_VERSION_KEY) || persist_exists(TIMER_PERSIST_VERSION_KEY)) {
       settings_data.overrun_chrono = 1;
     }
@@ -230,8 +195,7 @@ static void prv_persist_read(void) {
   }
   Settings stored = settings_data;
   persist_read_data(PERSIST_SETTINGS_KEY, &stored, sizeof(stored));
-  // an older version's fourth byte was padding or the old contrast mode, never the toggle; those
-  // installs predate it, so they keep the stopwatch they have always had
+  // an older version's fourth byte was never the toggle; those installs keep the stopwatch
   if (migrating) {
     stored.overrun_chrono = 1;
   }
@@ -259,16 +223,8 @@ static void prv_persist_read(void) {
 
 // Read a tuple as an integer, whichever way the configuration page serialized it
 // Clay sends select values as strings unless the item sets "serializeValueAs": "integer".
-// An integer is packed into the narrowest field that holds it, so which member of the union
-// carries the value depends on the tuple's length: reading int32 from a one byte tuple takes
-// three bytes of whatever follows it.
-//
-// The length only says that for the two integer types, which is why the type is checked first.
-// For a byte array the length is the size of the array and says nothing about a scalar width, so
-// falling through to the int32 read took four bytes from a payload which may hold fewer -- three
-// being exactly the shape a color would arrive in, and the read then running one byte past the
-// tuple inside the inbox buffer. An unreadable tuple now says so instead, and the caller leaves
-// the setting as it found it. Returning a number could not: zero is a legal color.
+// An integer is packed into the narrowest field that holds it, so its width comes from the length,
+// which is only meaningful once the type is known to be an integer.
 // @param value Where to put the integer, written only when this returns true
 // @return True if the tuple holds something which can be read as an integer
 static bool prv_tuple_int(const Tuple *tuple, int32_t *value) {
@@ -370,10 +326,8 @@ bool settings_instant_start_ms(uint32_t *window_ms) {
 }
 
 // The coarse accents and the band each is drawn with, as 0xRRGGBB
-// Coarse mode draws a band between the ring and the black behind it, and only these 24 accents
-// were chosen to stand off both: each band was picked by hand for its own accent, rather than by
-// any one shift, so they are listed here as they were picked. The order matters only to
-// tools/hosttest/gen_palette.js, where it settles a tie.
+// Each band was picked by hand for its accent. The order settles ties in
+// tools/hosttest/gen_palette.js.
 static const uint32_t COARSE_PAIRS[][2] = {
     {0x00AAAA, 0x005555}, {0x00FF00, 0x005500}, {0x5555FF, 0x0000FF}, {0xAA5555, 0xAA0000},
     {0x55AA55, 0x005500}, {0xAA55AA, 0x550055}, {0xAAAA00, 0x555500}, {0xFF5500, 0xAA0000},
@@ -386,8 +340,7 @@ static const uint32_t COARSE_PAIRS[][2] = {
 // Which of COARSE_PAIRS each of the 64 colors becomes in coarse mode, indexed by the color's
 // two-bit channels as rrggbb
 // The nearest accent by hue first and lightness second, black and white taking the default
-// green. tools/hosttest/gen_palette.js works it out and prints these rows; the configuration page
-// carries the same table, so the two always agree on the color in force.
+// green. Generated by tools/hosttest/gen_palette.js; must match COARSE_MOVES in src/pkjs/index.js.
 static const uint8_t COARSE_MOVES[64] = {
     1, 10, 10, 2, 13, 0, 10, 2, 13, 4, 0, 11, 1, 1, 1, 15,      // red 00
     3, 18, 10, 2, 4, 10, 10, 2, 13, 4, 15, 20, 19, 19, 1, 15,   // red 55
@@ -399,8 +352,7 @@ static const uint8_t COARSE_MOVES[64] = {
 bool settings_overrun_chrono(void) { return settings_data.overrun_chrono; }
 
 // Get the stored accent for one of the two counting directions as the watch draws it
-// Channels are Pebble's two-bit levels, taken from the top of each byte as GColorFromHEX takes
-// them, so the color this judges is the color the watch would draw.
+// Channels are Pebble's two-bit levels, taken from the top of each byte as GColorFromHEX does
 static uint8_t prv_accent_index(bool chrono) {
   const uint32_t rgb = chrono ? settings_data.chrono_rgb : settings_data.timer_rgb;
   return (uint8_t)(((rgb >> 18) & 0x30) | ((rgb >> 12) & 0x0C) | ((rgb >> 6) & 0x03));
@@ -413,8 +365,7 @@ bool settings_coarse(void) {
 }
 
 // Get the accent color for one of the two counting directions, moved into the palette in force
-// Coarse mode takes the nearest of its 24. Otherwise any color will do but black and white, which
-// would vanish into what is behind the ring or the center, and take the default green.
+// Must match accentFor in src/pkjs/index.js.
 uint32_t settings_accent_rgb(bool chrono) {
   const uint8_t index = prv_accent_index(chrono);
   if (settings_coarse()) {
@@ -436,8 +387,7 @@ uint32_t settings_band_rgb(bool chrono) {
 uint32_t settings_refresh_step_ms(int64_t value_ms) { return prv_cadence(value_ms).step_ms; }
 
 // Get how long until the display next needs refreshing
-// Everything works on the value as the digits show it, so the wake lands on the exact instant the
-// shown time changes rather than a moment either side of it
+// Works on the value as the digits show it, so the wake lands on the instant the shown time changes
 uint32_t settings_next_refresh_ms(int64_t value_ms, bool counting_up) {
   const int64_t display_ms = timer_display_of_ms(counting_up ? -value_ms : value_ms);
   const Cadence cadence = prv_cadence(display_ms);
@@ -468,7 +418,6 @@ void settings_initialize(void (*on_change)(void)) {
   prv_persist_read();
   app_message_register_inbox_received(prv_inbox_received_handler);
   app_message_register_outbox_failed(prv_outbox_failed_handler);
-  // the page's integers in, two bytes out to ask for them
   prv_open_channel();
   requests_left = SETTINGS_REQUEST_RETRIES;
   prv_request_settings();

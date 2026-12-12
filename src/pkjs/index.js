@@ -11,29 +11,14 @@
 var Clay = require('@rebble/clay');
 var clayConfig = require('./config.json');
 
-// Answer the watch when it asks for the settings, which it does every time it starts.
+// Answer the watch when it asks for the settings, which it does every time it starts. Clay only
+// sends them when the configuration page closes, and that send is lost if the app is not running.
 //
-// Clay sends them once, when the configuration page closes, and that send is dropped if the watch
-// app is not running at that moment -- which it usually is not, since the page is opened from the
-// phone. The watch would then go on using whatever it had stored until the page next happened to
-// be opened while the app was running. The phone is the side which always holds the last save, so
-// it is the side that can close the gap.
+// Clay has no reader for what it has saved, so this reads its localStorage key 'clay-settings'
+// directly, as Clay's own generateUrl does. The key is not public API, so an empty read is logged.
 //
-// It reads Clay's own storage key to do it, which looks like reaching inside the library and is
-// worth saying why it is not avoidable. Clay exposes no reader for what it has saved:
-// getSettings() parses the response the configuration page hands back when it closes, and is no
-// use here because no page has been opened. Clay's own generateUrl reads localStorage
-// 'clay-settings' directly for exactly the same reason. So this is the same door the library
-// uses, not a back one -- but it is an unversioned door, and package.json allows Clay minor
-// bumps, so if a future version renames the key this handler goes quiet. That is why the empty
-// case logs rather than returning in silence: on the watch side settings.c also gives up without
-// a word after three tries, and two silent halves make a feature which disappears with no sign
-// anywhere.
-//
-// The request carries the watch's overrun choice. A page saved before that toggle existed, or never
-// saved, has no say in it, and would show the toggle at its default, off: saving the page would
-// then quietly take an install from before the toggle off the stopwatch it has always had. So the
-// watch's choice is saved as if from the page, through Clay's own setter, and the page shows it.
+// The request carries the watch's overrun choice. Where the saved settings have none, it is saved
+// through Clay's setter, so the page shows it rather than the toggle's default.
 Pebble.addEventListener('appmessage', function(e) {
     var stored = null;
     try {
@@ -48,8 +33,7 @@ Pebble.addEventListener('appmessage', function(e) {
         stored.overrunChrono = !!overrun;
     }
     if (!stored) {
-        // nothing has ever been saved, so what the watch already has is the truth -- or the key
-        // has moved, which looks identical from here and is why it is worth a line in the log
+        // nothing has been saved, or Clay's key has moved
         console.log('Timer++: nothing saved to answer the watch with');
         return;
     }
@@ -62,23 +46,20 @@ Pebble.addEventListener('appmessage', function(e) {
 
 var clay = new Clay(clayConfig, function() {
     var clayConfig = this;
-    // Clay stringifies this function into the configuration page and calls it there, so nothing
-    // else in this file is in scope: anything it needs has to be declared inside it.
+    // Clay stringifies this function into the configuration page, so nothing else in this file is
+    // in scope here.
     var NEVER = 255;  // must match SETTINGS_NEVER in src/c/settings.h
     var SEC_IN_MIN = 60;
 
-    // Where the two thresholds overlap the watch takes the coarser mode, so a ten second
-    // threshold at or beyond the minute one leaves its band empty and does nothing at all. That
-    // is well defined, just misleading to look at, so the page switches the ten second setting to
-    // Never: the same behavior, said plainly, and the minute threshold just chosen is kept.
+    // Where the two thresholds overlap the watch takes the coarser mode, so a ten second threshold
+    // at or beyond the minute one does nothing; the page shows that as Never.
     function resolveThresholdOverlap() {
         var tenSecond = clayConfig.getItemByMessageKey("tenSecondUpdatesAbove");
         var minute = clayConfig.getItemByMessageKey("minuteUpdatesAbove");
         if (!tenSecond || !minute) {
             return;
         }
-        // parse before comparing: a select's get() hands back the option string, or the number it
-        // spells where the item sets serializeValueAs "integer"
+        // a select's get() returns a string, or a number where serializeValueAs is "integer"
         var tenSecondValue = parseInt(tenSecond.get(), 10);
         var minuteValue = parseInt(minute.get(), 10);
         if (tenSecondValue === NEVER || minuteValue === NEVER) {
@@ -89,22 +70,18 @@ var clay = new Clay(clayConfig, function() {
         }
     }
 
-    // The two palettes, and which colors each offers
-    // The same rule as settings_accent_rgb in src/c/settings.c, which applies it to whatever the
-    // watch has stored, so the page and the watch always agree on the color in force. With either
-    // coarse update mode on, the ring gets a band, and only the 24 accents in COARSE_ACCENTS were
-    // chosen to stand off it and the black behind the ring; a color outside them moves to the
-    // nearest by hue first and lightness second. Otherwise anything goes but black and white,
-    // which would vanish into what is behind the ring or the center. Either way black and white
-    // become the default green.
+    // The two palettes, and which colors each offers; must match settings_accent_rgb in
+    // src/c/settings.c. With either coarse update mode on only COARSE_ACCENTS are offered, and
+    // other colors move to the nearest by hue first and lightness second. Otherwise anything goes
+    // but black and white. Either way black and white become the default green.
     var COARSE_ACCENTS = [
         0x00aaaa, 0x00ff00, 0x5555ff, 0xaa5555, 0x55aa55, 0xaa55aa, 0xaaaa00, 0xff5500,
         0xff00ff, 0xff5555, 0x5555aa, 0x00aaff, 0xaa55ff, 0x00aa00, 0xff00aa, 0x55aaaa,
         0xff55aa, 0xffaa00, 0xaa00aa, 0x55ff00, 0x55aaff, 0xaa00ff, 0xff55ff, 0xffaa55
     ];
-    // Which of them each of the 64 colors becomes, a letter for each from a to x, indexed by the
-    // color's two-bit channels as rrggbb. Must match COARSE_MOVES in src/c/settings.c; both are
-    // printed by tools/hosttest/gen_palette.js, which works them out.
+    // Which of them each of the 64 colors becomes, a letter from a to x, indexed by rrggbb.
+    // Must match COARSE_MOVES in src/c/settings.c; both are generated by
+    // tools/hosttest/gen_palette.js.
     var COARSE_MOVES = "bkkcnakcnealbbbpdskcekkcneputtbpddsvddfmggputttpjjoihjqwrxjwggrb";
     var DEFAULT_ACCENT = 0x00ff00;  // must match SETTINGS_TIMER_RGB_DEFAULT in src/c/settings.h
 
@@ -137,13 +114,9 @@ var clay = new Clay(clayConfig, function() {
     }
 
     // Draw the swatches as hexagons, edged in black, and mark the one picked
-    // The edge is a black ring laid over the inside of each hexagon, between its outline and the
-    // same outline shrunk about the middle. Each hexagon is drawn larger than its place by the
-    // width of that ring, so the rings of two neighbors lie on each other and the line between
-    // them is as wide as the one around the outside. The hexagons clip away the shadow Clay marks
-    // the pick with, so it gets a dot in the middle instead, white in a dark ring to show on any
-    // color. Clay paints each swatch with an inline background shorthand, which would clear the
-    // dot without the !important.
+    // Each hexagon is scaled up by the width of its edge, so neighbors' edges overlap into a single
+    // line. The hexagon clips Clay's selection shadow, so the pick gets a dot instead; !important
+    // because Clay sets an inline background shorthand on each swatch.
     var HEX_CLASS = "hex-map";
     function addHexStyle() {
         if (document.getElementById(HEX_CLASS)) {
@@ -166,14 +139,10 @@ var clay = new Clay(clayConfig, function() {
     }
 
     // Lay a picker out like the SDK's color map, as interlocking hexagons
-    // config.json holds the map from the SDK's color picker page on a grid of half hexagons: each
-    // color sits in one cell with an empty one after it, and alternate rows start half a hexagon
-    // in. Clay draws every cell the same width, so each swatch is widened here over the gap after
-    // it, and made the height of a pointed hexagon that wide. A negative margin of a quarter of
-    // that height lets Clay's floats stack the rows three quarters of a hexagon apart, so each
-    // row's points sit in the notches of the next, and the picker grows to hold the rows at that
-    // pitch plus the last row's points. The empty cells are set to the pitch as well: left at
-    // Clay's height they stand taller than a row, and the floats after them snag on them.
+    // config.json lays the map on a grid of half hexagons: each color has an empty cell after it,
+    // and alternate rows start half a hexagon in. Each swatch is widened over the gap after it, and
+    // a negative margin of a quarter hexagon stacks the rows three quarters of a hexagon apart.
+    // The other empty cells are set to that pitch, or the floats after them snag on them.
     function shapePicker(picker) {
         var cells = picker.querySelectorAll(".color-box");
         if (!cells.length) {
@@ -207,8 +176,7 @@ var clay = new Clay(clayConfig, function() {
     }
 
     // Offer each picker only the colors the palette in force offers, and move a pick it does not
-    // The swatches keep their places in the map and are only hidden, so switching palettes does not
-    // shuffle what is left.
+    // Swatches are only hidden, so switching palettes does not shuffle what is left.
     function applyPalette(pickers) {
         var inForce = coarse();
         pickers.forEach(function(entry) {
@@ -243,8 +211,7 @@ var clay = new Clay(clayConfig, function() {
         pickers.forEach(function(entry) {
             shapePicker(entry.picker);
         });
-        // the overlap first, since it can switch a threshold the palette then follows. It also
-        // normalizes a redundant pair which was stored before this ran.
+        // the overlap first, since it can switch a threshold the palette follows
         function followThresholds() {
             resolveThresholdOverlap();
             applyPalette(pickers);

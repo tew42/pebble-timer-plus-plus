@@ -14,10 +14,7 @@
 
 #ifdef PBL_BW
 // The 2x2 dither pattern behind both grays, built on the first call which needs it
-// Lazily, so it is allocated during the first render rather than at init, which is exactly when
-// the heap is least likely to have room -- and aplite has 24k of it for code as well. Losing the
-// shading is a better answer than losing the app, so a failure draws nothing and is tried again
-// on the next pass.
+// If allocation fails nothing is drawn, and it is tried again on the next call.
 // @param slot Where the bitmap is kept between calls
 // @param both True for the two pixel pattern, false for the one pixel half of it
 // @return The bitmap, or NULL if there was no room for it
@@ -30,7 +27,7 @@ static GBitmap *prv_dither(GBitmap **slot, bool both) {
     uint8_t *data = gbitmap_get_data(*slot);
     data[0] = 0b00000001;
     if (both) {
-      data[4] = 0b00000010; //< Pebble pads a 1 bit row out to four bytes, so row one starts here
+      data[4] = 0b00000010; //< 1 bit rows are padded to four bytes
     }
   }
   return (*slot);
@@ -46,7 +43,6 @@ void graphics_fill_rect_grey(GContext *ctx, GRect rect) {
 }
 
 // OR a lighter "gray" onto a GRect on Aplite
-// Its set pixel is one of the two the pattern above sets, so ORing this over that leaves it alone
 static GBitmap *grey_light_bmp = NULL;
 void graphics_fill_rect_grey_light(GContext *ctx, GRect rect) {
   GBitmap *bmp = prv_dither(&grey_light_bmp, false);
@@ -79,8 +75,7 @@ void utility_terminate(void) {
 }
 
 // Get current epoch in milliseconds
-// Both halves come from one reading. Taking the seconds and the milliseconds separately can
-// straddle a second boundary and return a time a whole second in the past.
+// One reading, so seconds and milliseconds cannot straddle a second boundary
 uint64_t epoch(void) {
   time_t sec;
   const uint16_t ms = time_ms(&sec, NULL);

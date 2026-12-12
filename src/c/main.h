@@ -12,17 +12,8 @@
 
 #define BUTTON_HOLD_RESET_MS 750
 
-//! Whether this build carries the touch control scheme at all.
-//! RotaryKit already self-disables at runtime, through touch_service_is_enabled(), so this is
-//! about not shipping the code rather than about not running it. It matters most where it is
-//! tightest: aplite allows 24k of code and heap, so a click wheel it can never use is worth
-//! leaving out.
-//! PBL_TOUCH is the SDK's own capability define, so the answer comes from the platform rather
-//! than from a list here which could drift from it. The touch surface arrived with the Core
-//! Devices watches -- Pebble Time 2 and Pebble Round 2, not Pebble 2 Duo -- and none of the four
-//! Pebble Technology platforms has one.
-//! wscript names those two to drop rotary_kit.c from every other build. A disagreement between
-//! the two shows up as a link error rather than as a silent loss of the controls.
+//! Whether this build carries the touch controls at all, to save code size where there is no touch
+//! Must agree with TOUCH_PLATFORMS in wscript, which drops rotary_kit.c from other builds.
 #ifdef PBL_TOUCH
 #define APP_TOUCH_CONTROLS 1
 #else
@@ -33,20 +24,17 @@
 typedef enum { FieldHr, FieldMin, FieldSec } Field;
 
 //! Get the field the buttons are pointed at
-//! Only meaningful while the clock is stopped, which is the caller's own question to ask of
-//! timer_is_paused(). Nothing points the buttons at a field while the time is running, and what
-//! is drawn then does not depend on where they were last pointed.
+//! Only meaningful while timer_is_paused().
 //! @return The selected Field
 Field main_get_field(void);
 
 //! Get the credit an instant start would give the clock if it started this instant
-//! Zero unless the instant start window is open, which it is while the app sits at zero having
-//! put itself there. Anything projecting forwards from the shown time has to take it off: the
-//! clock is going to begin this much further on than the digits say.
+//! Zero unless the instant start window is open. Anything projecting forwards from the shown
+//! time must subtract it.
 //! @return The pending credit in milliseconds
 int64_t main_instant_credit_ms(void);
 
 //! Check whether the exact time is being shown for a moment at the user's asking
-//! Up or down while counting down asks for it: nothing is masked while a peek lasts
+//! Nothing is masked while a peek lasts.
 //! @return True if a peek is in progress
 bool main_is_peeking(void);

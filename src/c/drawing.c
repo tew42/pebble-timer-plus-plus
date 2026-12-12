@@ -20,21 +20,11 @@
 
 // Drawing constants
 
-// Note for future Eric: scalable works by dividing the absolute pixel
-// value by the original Pebble (144x168) axis size you want to scale to.
-// [value] / [width or height] * 1000. Your original CIRCLE_RADIUS value
-// was 63 for a circle you want to fix inside the x axis, so 63 / 144 * 1000 = 438.
+// scl_x/scl_y values are thousandths of the original Pebble's (144x168) axis:
+// [value] / [width or height] * 1000, so 63 px of width is 63 / 144 * 1000 = 438.
 
-// Animation durations, in frames
-// The animation service works to a design speed of one frame every 33ms, and on gabbro every
-// 28ms: its panel is spec-limited to about 21Hz, so it shows fewer and larger steps, and at the
-// slower figure those read as sluggish. Durations here are whole frames of that, so an animation
-// ends on a frame rather than partway into one, and gabbro's come out shorter in wall time for
-// the same reason the firmware's own do.
-// Mirrored rather than included: the firmware calls its constant internal, so it may not reach
-// the shipped SDK headers. It is a design speed either way, not a promise about what is painted
-// -- gabbro schedules its frames 48ms apart, so a two frame animation there is one or two of
-// them, as it already was at the 30ms this app used to keep its own time by.
+// Animation durations, in frames of the animation service's design speed: 33ms, 28ms on gabbro.
+// Mirrored here because the firmware's constant is internal.
 #ifdef PBL_PLATFORM_GABBRO
 #define ANI_FRAME_MS 28
 #else
@@ -44,27 +34,20 @@
 
 // Progress ring
 #ifdef PBL_ROUND
-// This is a lower value to simulate the original padding that the fixed 63px radius had
+// smaller on round displays, to keep some padding
 #define CIRCLE_RADIUS scl_y(355)
 #else
 #define CIRCLE_RADIUS scl_y(375)
 #endif
-// The unit the ring's own angles are counted in. TRIG_MAX_ANGLE is 65536 of them to a revolution,
-// which does not fit an int16_t; a quarter of it does, with room to spare. Both are arbitrary
-// scalars for one full turn, so only the number changes. What it costs is two bits of precision
-// before the value is multiplied back up -- at most 4 trig units, about a twentieth of a pixel of
-// arc on the largest ring here -- against 16384 distinguishable positions for an animation to
-// travel through, where the ring has room to show a few hundred.
-// Only the progress angle is on this scale. The radius arithmetic in prv_render_progress_ring
-// goes through atan2_lookup and sin_lookup, which speak the firmware's 65536 and nothing else,
-// and the TRIG_MAX_ANGLE end-stops handed to graphics_fill_radial are trig units already.
+// The unit the ring's stored angles are counted in: a quarter of TRIG_MAX_ANGLE, so a full turn
+// fits an int16_t. atan2_lookup, sin_lookup and graphics_fill_radial take trig units.
 #define RING_ANGLE_MAX (TRIG_MAX_ANGLE / 4)
 #define RING_ANGLE_TRIG(a) ((int32_t)(a) * (TRIG_MAX_ANGLE / RING_ANGLE_MAX))
 _Static_assert(RING_ANGLE_MAX <= INT16_MAX,
                "a full turn must fit the type the angles are stored in");
 #define PROGRESS_ANI_DURATION ANI_FRAMES(8)
-// The box the digits are sized to fit, as a square centered on the origin and half as tall. The
-// two differ only in how far inside the ring they sit: editing gives the header and footer room.
+// The box the digits are sized to fit, twice as wide as tall and centered on the origin. Editing
+// sits further inside the ring, to give the header and footer room.
 #define MAIN_TEXT_BOUNDS_FOR(r) GRect(-(r), -(r) / 2, (r) * 2, (r))
 #define MAIN_TEXT_BOUNDS MAIN_TEXT_BOUNDS_FOR(CIRCLE_RADIUS - scl_y(42))
 #define MAIN_TEXT_BOUNDS_EDIT MAIN_TEXT_BOUNDS_FOR(CIRCLE_RADIUS - scl_y(101))
@@ -99,9 +82,7 @@ typedef enum {
   ScalableFontSplit,  //< The footer while a split is held: its fraction of a second
 } ScalableFontIds;
 
-// The colors which never change: the digits, header and footer are black on a white center, and
-// black is behind the ring. The ring and its band are in the structure below, which
-// prv_palette_update changes per counting direction and per palette.
+// The colors which never change; the ring and its band are set by prv_palette_update
 #define FORE_COLOR GColorBlack
 #define MID_COLOR GColorWhite
 #define BACK_COLOR GColorBlack
@@ -114,7 +95,6 @@ typedef struct {
   uint8_t min_digits;       //< The number of digits used by the minutes
 } DrawState;
 
-// Main data
 static struct {
   Layer *layer;                        //< The main layer being drawn on, used to force a refresh
   int16_t progress_angle;              //< Angle of the progress ring up to the last refresh
@@ -123,7 +103,7 @@ static struct {
   bool show_band;                      //< Whether the refresh interval is worth showing
   DrawState draw_state;                //< An arbitrary description of the main drawing state
   bool laid_out;                       //< Whether a layout has been computed at all yet
-  GRect text_fields[TEXT_FIELD_COUNT]; //< The number of text fields (hr : min : sec)
+  GRect text_fields[TEXT_FIELD_COUNT]; //< The text fields (hr : min : sec)
   GRect focus_field;                   //< The selection field layer
   int16_t focus_inset;                 //< Shrinks the selection field while select is held
   bool reset_hint;                     //< Whether that shrink is up, so it is put away once
@@ -141,11 +121,7 @@ static struct {
 //
 
 // Move one of the laid-out rects to where it belongs, traveling there or arriving outright
-// A layout has somewhere to travel from only when the fields it is made of are the same ones: when
-// the hours appear or go, the rect they need has no width to grow from and the rects beside them
-// change size as well as place, which reads as a glitch rather than as a move.
-// Either way the new layout replaces whatever was moving these rects before: a layout is a
-// statement about where things belong, so a move toward an older one has nothing left to say.
+// Either way it replaces whatever was moving the rect before.
 static void prv_place_field(GRect *field, GRect to, uint32_t duration, bool snap) {
   if (snap) {
     animation_stop(field);
@@ -156,9 +132,7 @@ static void prv_place_field(GRect *field, GRect to, uint32_t duration, bool snap
 }
 
 // Which of the five text fields the buttons are pointed at
-// The separators sit between them, so the three the user can select are 0, 2 and 4. Shared
-// because the focus layer and the bounce both need it, and the two had written it out
-// separately.
+// The separators sit between them, so the three the user can select are 0, 2 and 4.
 static uint8_t prv_selected_field_index(void) {
   switch (main_get_field()) {
   case FieldHr:
@@ -170,7 +144,6 @@ static uint8_t prv_selected_field_index(void) {
   }
 }
 
-// Update focus layer drawing state
 static void prv_focus_layer_update_state(GRect bounds, const GRect fields[TEXT_FIELD_COUNT],
                                          bool snap) {
   GRect to;
@@ -185,9 +158,7 @@ static void prv_focus_layer_update_state(GRect bounds, const GRect fields[TEXT_F
 }
 
 // Fill a rect with the ring's own tone
-// One bit hardware has no third color to fill with, so it dithers instead. Written once because
-// both callers had it, differing only in that one set the fill color outside the #ifdef and so
-// set it on the path which ignores it: graphics_fill_rect_grey blits a pattern.
+// One bit hardware has no third color to fill with, so it dithers instead.
 static void prv_fill_ring_tone(GContext *ctx, GRect rect) {
 #ifdef PBL_BW
   graphics_fill_rect_grey(ctx, rect);
@@ -198,16 +169,12 @@ static void prv_fill_ring_tone(GContext *ctx, GRect rect) {
 }
 
 // Draw the focus layer
-// The shrink which hints that select is held is an inset applied here, not a change of the field
-// itself, so holding the button can never move the field or fight an animation on it. The bounce
-// is the same idea one step further: the box grows by the hop's displacement rather than being
-// sent somewhere, so the layout underneath it stays free to move it.
+// The hold's shrink and the hop are applied here rather than to the field, so the layout stays
+// free to move it.
 static void prv_render_focus_layer(GContext *ctx) {
-  // The edge in the direction of travel moves and the other stays pinned, which is what makes the
-  // box stretch after the digits rather than follow them. Sound only while the displacement holds
-  // one sign, which it does: the legs run zero to peak and back, on curves which never overshoot.
-  // The hop goes on before the inset, because grect_inset flattens a rect it would have to give a
-  // negative extent, and the box starts life with no size at all.
+  // The edge in the direction of travel moves and the other stays pinned, so the box stretches;
+  // this relies on the displacement never changing sign. The hop goes on before the inset, since
+  // grect_inset flattens a rect it would give a negative extent.
   GRect box = drawing_data.focus_field;
   box.origin.x += drawing_data.shake;
   const int16_t hop = drawing_data.bounce_box;
@@ -222,17 +189,13 @@ static void prv_render_focus_layer(GContext *ctx) {
 // Sub Texts
 //
 
-// Draw header text
 static void prv_render_header_text(GContext *ctx, GRect bounds) {
-  // calculate bounds
   bounds.origin = grect_center_point(&bounds);
   bounds.origin.x -= CIRCLE_RADIUS;
   bounds.origin.y -= (CIRCLE_RADIUS - HEADER_Y_OFFSET);
   bounds.size.w = CIRCLE_RADIUS * 2;
   bounds.size.h = CIRCLE_RADIUS / 2;
-  // draw text
-  // the header names the state the buttons are acting on, so it says the alert before anything
-  // else: while it stands, select hands back the time the timer was set to
+  // the alert comes first: while it stands, select hands back the time the timer was set to
   char *buff;
   if (timer_is_alerting()) {
     buff = "Alarm";
@@ -249,44 +212,34 @@ static void prv_render_header_text(GContext *ctx, GRect bounds) {
                      GTextAlignmentCenter, NULL);
 }
 
-// Draw footer text
 static void prv_render_footer_text(GContext *ctx, GRect bounds) {
-  // calculate bounds
   bounds.origin = grect_center_point(&bounds);
   bounds.origin.x -= CIRCLE_RADIUS;
   bounds.origin.y += FOOTER_Y_OFFSET;
   bounds.size.w = CIRCLE_RADIUS * 2;
   bounds.size.h = CIRCLE_RADIUS - FOOTER_Y_OFFSET;
-  // calculate text
   char buff[10];
-  // a split is the one place the millisecond the clock keeps underneath is worth reading -- a
-  // reading taken deliberately, of a clock which is still going -- and the footer is where there
-  // is room for it: the clock time it usually gives is the least of what the screen says, and it
-  // comes back the moment the split is let go
+  // a held split shows its milliseconds in place of the end time
   uint16_t fraction_ms;
   GFont font = scl_get_font(ScalableFontFooter);
   if (timer_get_held_fraction_ms(&fraction_ms)) {
     snprintf(buff, sizeof(buff), ".%03d", fraction_ms);
     font = scl_get_font(ScalableFontSplit);
   } else {
-    // in timer mode, get time
     time_t end_time = epoch() / MSEC_IN_SEC;
     if (timer_get_origin_ms()) {
       // being edited after a held alert, so the end is still reckoned from the original start
       end_time = (timer_get_origin_ms() + timer_get_length_ms()) / MSEC_IN_SEC;
     } else if (timer_is_paused() && !timer_is_chrono()) {
-      // a length which has been dialed inside an open instant start window will begin credited,
-      // so it finishes that much sooner than the digits on their own would say
+      // a length dialed inside an open instant start window will begin credited, so ends sooner
       end_time += (timer_get_display_ms() - main_instant_credit_ms()) / MSEC_IN_SEC;
     }
-    // format to readable time
     struct tm end_tm = *localtime(&end_time);
     strftime(buff, sizeof(buff), clock_is_24h_style() ? "%H:%M" : "%I:%M", &end_tm);
     if (buff[0] == '0') { // Strip leading zero, terminator included and nothing past it
       memmove(buff, buff + 1, strlen(buff));
     }
   }
-  // draw text
   graphics_draw_text(ctx, buff, font, bounds, GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
@@ -323,20 +276,15 @@ static void prv_format_text_fields(char buff[TEXT_FIELD_COUNT][6]) {
   }
 }
 
-// Update main text drawing state
 static void prv_main_text_update_state(Layer *layer, bool snap) {
-  // get properties
   GRect bounds = layer_get_bounds(layer);
   bool edit_mode = timer_is_paused();
-  // convert to strings
   char buff[TEXT_FIELD_COUNT][6] = {{'\0'}};
   prv_format_text_fields(buff);
-  // calculate new sizes for all text elements
   char tot_buff[26];
   snprintf(tot_buff, sizeof(tot_buff), "%s%s%s%s%s", buff[0], buff[1], buff[2], buff[3], buff[4]);
   int16_t font_size =
       text_render_get_max_font_size(tot_buff, edit_mode ? MAIN_TEXT_BOUNDS_EDIT : MAIN_TEXT_BOUNDS);
-  // calculate new size for each text element
   GRect total_bounds = GRectZero;
   GRect field_bounds[TEXT_FIELD_COUNT];
   for (uint8_t ii = 0; ii < TEXT_FIELD_COUNT; ii++) {
@@ -350,34 +298,26 @@ static void prv_main_text_update_state(Layer *layer, bool snap) {
   total_bounds.size.h = field_bounds[TEXT_FIELD_COUNT - 1].size.h;
   total_bounds.origin.x = (bounds.size.w - total_bounds.size.w) / 2;
   total_bounds.origin.y = (bounds.size.h - total_bounds.size.h) / 2;
-  // calculate positions for all text elements
   field_bounds[0].origin = total_bounds.origin;
   for (uint8_t ii = 0; ii < TEXT_FIELD_COUNT - 1; ii++) {
     field_bounds[ii + 1].origin.x = field_bounds[ii].origin.x + field_bounds[ii].size.w;
     field_bounds[ii + 1].origin.y = total_bounds.origin.y;
   }
-  // animate to new positions
   for (uint8_t ii = 0; ii < TEXT_FIELD_COUNT; ii++) {
     prv_place_field(&drawing_data.text_fields[ii], field_bounds[ii], TEXT_FIELD_ANI_DURATION, snap);
   }
 
-  // update the focus layers
   prv_focus_layer_update_state(bounds, field_bounds, snap);
 }
 
-// Draw main text onto drawing context
 static void prv_render_main_text(GContext *ctx) {
-  // convert to strings
   char buff[TEXT_FIELD_COUNT][6] = {{'\0'}};
   prv_format_text_fields(buff);
-  // draw the main text elements in their respective bounds
   for (uint8_t ii = 0; ii < TEXT_FIELD_COUNT; ii++) {
     GRect field = drawing_data.text_fields[ii];
     field.origin.x += drawing_data.shake;
     if (ii == drawing_data.bounce_index) {
-      // the hop, applied here rather than written into the rect the layout owns. Only the origin
-      // moves, so the size text_render fits its glyphs to is the settled one and the digits keep
-      // their size all the way out and back.
+      // only the origin moves, so the digits keep their settled size
       field.origin.y += drawing_data.bounce_digits;
     }
     text_render_draw_scalable_text(ctx, buff[ii], field);
@@ -389,16 +329,8 @@ static void prv_render_main_text(GContext *ctx) {
 //
 
 // Adopt the accent color for the direction the timer is counting, and its band
-// The counting up accent belongs to a stopwatch from its start press on, or while it holds a
-// time; at rest at zero it is a timer whose length is being set, in the timer's color. A reset
-// holds on to the accent it was counting in until the ring has run down, since the value is zero
-// from the moment the button is released and recoloring an arc which is still collapsing would
-// hand the run that just ended the other direction's color.
-// The band comes with the accent from the settings, each of coarse mode's accents having a band
-// picked for it. It is only drawn while digits are masked, which only coarse mode does, so it is
-// taken unconditionally.
-// On one bit hardware there is nothing to choose, so the ring stays white and the dither in
-// prv_render_progress_ring carries the distinction instead
+// At rest at zero the timer's accent is used. The band is only drawn in coarse mode, so it is
+// taken unconditionally. On one bit hardware the ring stays white and the dither carries the band.
 static void prv_palette_update(void) {
 #ifndef PBL_BW
   // a reset gets ahead of the ring, so the accent waits until the arc has run down
@@ -412,10 +344,8 @@ static void prv_palette_update(void) {
 #endif
 }
 
-// Draw progress ring
 static void prv_render_progress_ring(GContext *ctx, GRect bounds) {
   const int16_t PADDING = 1;
-  // calculate ring bounds size
   int32_t gr_angle = atan2_lookup(bounds.size.h, bounds.size.w);
   int32_t radius = (int32_t)bounds.size.h * TRIG_MAX_RATIO / sin_lookup(gr_angle) / 2 + PADDING;
 #ifdef PBL_BW
@@ -454,11 +384,9 @@ static void prv_render_progress_ring(GContext *ctx, GRect bounds) {
 
 // Update the progress ring position based on the current and total values
 // The ring works on the value as the digits show it, so the arc ends at the last refresh boundary
-// and the band spans the interval the masked digits could mean; the two can never disagree.
+// and the band spans the interval the masked digits could mean.
 static void prv_progress_ring_update(void) {
-  // two readings of the clock, so at the exact millisecond a timer elapses one frame can pair a
-  // countdown value with a stopwatch verdict; the next refresh is at most a second away and
-  // corrects it
+  // two clock readings can disagree for one frame as the timer elapses; the next refresh fixes it
   const int64_t display_ms = timer_get_display_ms();
   const bool chrono = timer_is_chrono();
   // the span the ring represents, and where the current refresh interval sits inside it
@@ -486,11 +414,9 @@ static void prv_progress_ring_update(void) {
   // the interval is only worth showing while the seconds it covers are masked
   drawing_data.show_band = masked > 0;
   drawing_data.band_angle = (int16_t)(RING_ANGLE_MAX * high_ms / span_ms);
-  // where the arc would end if the digits were exact, which is inside the interval and where an
-  // animated move starts from: the shading stands for a value the move has settled
+  // where the arc would end if the digits were exact, and where an animated move starts from
   drawing_data.exact_angle = (int16_t)(RING_ANGLE_MAX * offset_ms / span_ms);
-  // a scheduled refresh never animates, so the ring moves only when the digits do; jumps the user
-  // caused go through drawing_update_animated() instead
+  // a scheduled refresh never animates; see drawing_update_animated()
   animation_stop(&drawing_data.progress_angle);
   drawing_data.progress_angle = (int16_t)(RING_ANGLE_MAX * low_ms / span_ms);
 }
@@ -499,7 +425,7 @@ static void prv_progress_ring_update(void) {
 // Drawing State Changes
 //
 
-// Compare two different TextStates, return true if conditions are met for a refresh
+// Compare two DrawStates, true if they need the same layout
 static bool prv_draw_state_equal(DrawState a, DrawState b) {
   if (a.paused != b.paused) {
     return false;
@@ -508,14 +434,12 @@ static bool prv_draw_state_equal(DrawState a, DrawState b) {
     // counting sizes every field to its own digits, so each place matters
     return a.hr_digits == b.hr_digits && a.min_digits == b.min_digits;
   }
-  // editing pads every field to a fixed width, so only whether the hours are there matters --
-  // and which of them the focus layer is sitting on, which is not a question counting asks
+  // editing pads every field to a fixed width, so only whether the hours are there matters, and
+  // which field the focus layer is on
   return a.field == b.field && (a.hr_digits != 0) == (b.hr_digits != 0);
 }
 
-// Create a state description
 static DrawState prv_draw_state_create(void) {
-  // get states
   uint16_t hr, min, sec;
   timer_get_time_parts(&hr, &min, &sec);
   return (DrawState){
@@ -526,9 +450,7 @@ static DrawState prv_draw_state_create(void) {
   };
 }
 
-// Check for draw state changes and update drawing accordingly
 static void prv_update_draw_state(Layer *layer) {
-  // check for changes in the states of things
   const DrawState cur_draw_state = prv_draw_state_create();
   if (drawing_data.laid_out && prv_draw_state_equal(cur_draw_state, drawing_data.draw_state)) {
     return;
@@ -539,16 +461,9 @@ static void prv_update_draw_state(Layer *layer) {
                     (cur_draw_state.hr_digits != 0) != (drawing_data.draw_state.hr_digits != 0);
   drawing_data.laid_out = true;
   drawing_data.draw_state = cur_draw_state;
-  // A layout is a statement about where things belong, so a hop still in the air over an older one
-  // has nothing left to say. It used to be retired without anyone saying so: the hop lived in the
-  // rect, so sending the rect to its new place undid the hop and performed the layout in the one
-  // move. Out of the rect, it has to be sent home in its own right -- over the same durations and
-  // with the same easing the rects are given here, which is what makes the two add back up to the
-  // single move it was: the digits take prv_main_text_update_state's duration and the box takes
-  // prv_focus_layer_update_state's, and a change to either has to be made here as well.
-  // Unconditional on purpose: a displacement resting at zero is no proof there is no bounce, since
-  // the box's leg waits out its delay there, and a guard would leave that leg queued to fire
-  // against a layout it was never aimed at.
+  // A new layout sends any hop home, with the durations and easing prv_main_text_update_state and
+  // prv_focus_layer_update_state give the rects; a change to those must be made here too.
+  // Unconditional: a displacement at zero may be the box's leg still waiting out its delay.
   if (snap) {
     animation_stop(&drawing_data.bounce_digits);
     animation_stop(&drawing_data.bounce_box);
@@ -560,7 +475,6 @@ static void prv_update_draw_state(Layer *layer) {
     animation_int16_start(&drawing_data.bounce_box, 0, FOCUS_FIELD_ANI_DURATION,
                           AnimationCurveEaseOut);
   }
-  // update text state
   prv_main_text_update_state(layer, snap);
 }
 
@@ -569,9 +483,6 @@ static void prv_update_draw_state(Layer *layer) {
 //
 
 // Hop the selected digits, and stretch the focus box after them
-// Neither rect is touched. Both are displacements the render adds on, so a layout which happens to
-// be moving the digits underneath goes on doing it and the hop rides over the top, where the two
-// used to have to fight over the one rect and the hop won it.
 void drawing_start_bounce_animation(bool upward) {
   const uint8_t index = prv_selected_field_index();
   if (index != drawing_data.bounce_index) {
@@ -581,8 +492,7 @@ void drawing_start_bounce_animation(bool upward) {
     drawing_data.bounce_digits = 0;
     drawing_data.bounce_index = index;
   }
-  // y grows downwards, so a hop upwards is a negative displacement; the box takes the same one a
-  // beat later, and grows into it rather than moving, which is what reads as a stretch
+  // y grows downwards, so a hop upwards is negative; the box takes the same one a beat later
   const int16_t peak = (int16_t)((upward ? -1 : 1) * FOCUS_BOUNCE_ANI_HEIGHT);
   animation_int16_bounce(&drawing_data.bounce_digits, peak, FOCUS_BOUNCE_ANI_DURATION,
                          FOCUS_BOUNCE_ANI_SETTLE_DURATION, 0);
@@ -591,7 +501,6 @@ void drawing_start_bounce_animation(bool upward) {
 }
 
 // Shake the digits and the focus box sideways, for a press which was heard and refused
-// A displacement the render adds on, as the hop is, so the layout underneath is left alone
 void drawing_start_shake_animation(void) {
   animation_int16_shake(&drawing_data.shake, SHAKE_ANI_WIDTH, SHAKE_ANI_LEG_DURATION);
 }
@@ -605,9 +514,8 @@ void drawing_start_reset_animation(void) {
 
 // Return the focus layer to full size, once the hold has ended or performed its reset
 void drawing_stop_reset_animation(void) {
-  // A hold which reaches the reset puts the hint away itself, and the release which follows asks
-  // again; the second ask has nothing to undo. Tracked rather than read off the inset, because a
-  // press let go inside the first frame leaves that at zero with the shrink still on its way out.
+  // A hold which reaches the reset puts the hint away, and the release asks again. Tracked rather
+  // than read off the inset, which can still be zero while the shrink is on its way.
   if (!drawing_data.reset_hint) {
     return;
   }
@@ -616,30 +524,26 @@ void drawing_stop_reset_animation(void) {
                         AnimationCurveLinear);
 }
 
-// Render everything to the screen
+// Get the radius of the progress ring
 int16_t drawing_ring_radius(void) {
   return CIRCLE_RADIUS;
 }
 
+// Render everything to the screen
 void drawing_render(Layer *layer, GContext *ctx) {
-  // get properties
   GRect bounds = layer_get_bounds(layer);
   // pick the accent, which the ring's own position can change part way through an animation
   prv_palette_update();
-  // draw background
   // this is actually the ring, which is then covered up with the background
   prv_fill_ring_tone(ctx, bounds);
   prv_render_progress_ring(ctx, bounds);
-  // draw main circle
   graphics_context_set_fill_color(ctx, MID_COLOR);
   graphics_fill_circle(ctx, grect_center_point(&bounds), CIRCLE_RADIUS);
-  // draw focus layer
   prv_render_focus_layer(ctx);
   // draw main text (drawn as filled and stroked path)
   graphics_context_set_stroke_color(ctx, FORE_COLOR);
   graphics_context_set_fill_color(ctx, FORE_COLOR);
   prv_render_main_text(ctx);
-  // draw header and footer text
   graphics_context_set_text_color(ctx, FORE_COLOR);
   prv_render_header_text(ctx, bounds);
   prv_render_footer_text(ctx, bounds);
@@ -647,17 +551,13 @@ void drawing_render(Layer *layer, GContext *ctx) {
 
 // Update the drawing states and recalculate everythings positions
 void drawing_update(void) {
-  // update drawing state
   prv_update_draw_state(drawing_data.layer);
-  // update progress ring angle
   prv_progress_ring_update();
 }
 
 // Update the drawing state, animating the progress ring to its new position
-// For the moves which are not the timer counting: a reset, or a rewind. A ring showing a coarse
-// interval travels from the exact reading rather than from the arc, and the interval itself is
-// gone by the first frame, since the move has settled what the masked digits stood for. Nothing
-// about the shading animates, and the arc never has to cross it.
+// For a reset or a rewind. A ring showing a coarse interval travels from the exact reading, and
+// the interval is gone by the first frame.
 void drawing_update_animated(void) {
   const int16_t from_angle =
       drawing_data.show_band ? drawing_data.exact_angle : drawing_data.progress_angle;
@@ -672,14 +572,11 @@ void drawing_update_animated(void) {
                         AnimationCurveEaseOut);
 }
 
-// Initialize the singleton drawing data
 void drawing_initialize(Layer *layer) {
-  // get properties
   GRect bounds = layer_get_bounds(layer);
   // set the layer, which is also the one the animations refresh as they run
   drawing_data.layer = layer;
   animation_initialize(layer);
-  // set visual states
   drawing_data.progress_angle = 0;
   drawing_data.band_angle = 0;
   drawing_data.exact_angle = 0;
@@ -701,18 +598,13 @@ void drawing_initialize(Layer *layer) {
   drawing_data.focus_field.size = GSizeZero;
   // nothing has been laid out yet, so the first update arrives rather than travels
   drawing_data.laid_out = false;
-  // set fonts
   GFont font_gothic_24_bold = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
   GFont font_gothic_28_bold = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
-  // The footer is drawn a size up on the two large screens, so it keeps the share of the height it
-  // has everywhere else: Bitham 34's digits stand 24 px on emery where Gothic 28's stand 18, which
-  // is 10.5% of the screen against basalt's 10.7%. It is a numbers font, [0-9:.,-] and nothing
-  // more, which is everything the clock draws, but a letter put there would come out in the
-  // firmware's small fallback.
+  // The footer is a size up on the two large screens, to keep its share of the height. Bitham 34
+  // has only [0-9:.,-]; a letter would come out in the firmware's small fallback.
   GFont font_bitham_34_numbers = fonts_get_system_font(FONT_KEY_BITHAM_34_MEDIUM_NUMBERS);
-  // A held split's fraction is the timer's own reading carried on past the seconds, so it is drawn
-  // in LECO, the family the digits above it are drawn in. 32 Bold stands 22 px on the large
-  // screens; on the others it runs past the circle, and 26 Bold, at Gothic 28's 18 px, fits.
+  // A held split's fraction is drawn in LECO, like the digits; 32 Bold runs past the circle on the
+  // small screens.
   GFont font_leco_26_bold = fonts_get_system_font(FONT_KEY_LECO_26_BOLD_NUMBERS_AM_PM);
   GFont font_leco_32_bold = fonts_get_system_font(FONT_KEY_LECO_32_BOLD_NUMBERS);
   // clang-format off
@@ -732,14 +624,13 @@ void drawing_initialize(Layer *layer) {
     .g = font_leco_32_bold, // Gabbro (Pebble Round 2)
   });
   // clang-format on
-  // seed the palette; it is chosen per counting direction and palette, and the first frame is
-  // rendered before any refresh runs. One bit hardware never changes it.
+  // seed the palette, since the first frame is rendered before any refresh runs. One bit hardware
+  // never changes it.
   drawing_data.ring_color = GColorWhite;
   drawing_data.band_color = GColorWhite;
   prv_palette_update();
 }
 
-// Destroy the singleton drawing data
 void drawing_terminate(void) {
   animation_stop_all();
   // nothing else to give back: every font is a system font, which the app does not own
