@@ -439,8 +439,7 @@ uint32_t settings_refresh_step_ms(int64_t value_ms) { return prv_cadence(value_m
 // Everything works on the value as the digits show it, so the wake lands on the exact instant the
 // shown time changes rather than a moment either side of it
 uint32_t settings_next_refresh_ms(int64_t value_ms, bool counting_up) {
-  const int64_t display_ms = counting_up ? value_ms / MSEC_IN_SEC * MSEC_IN_SEC
-                                         : (value_ms + MSEC_IN_SEC - 1) / MSEC_IN_SEC * MSEC_IN_SEC;
+  const int64_t display_ms = timer_display_of_ms(counting_up ? -value_ms : value_ms);
   const Cadence cadence = prv_cadence(display_ms);
   const int64_t quantum_ms = display_ms / cadence.step_ms * cadence.step_ms;
   int64_t to_change_ms, to_cadence_ms;

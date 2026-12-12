@@ -122,7 +122,7 @@ static void prv_set_display_value_ms(int64_t value_ms) {
 // Round a signed value to the second the digits would show
 // The two directions round opposite ways so that each displayed second is held for a whole
 // second either side of the moment the timer elapses and starts counting up instead
-static int64_t prv_display_of(int64_t value_ms) {
+int64_t timer_display_of_ms(int64_t value_ms) {
   if (value_ms <= 0) {
     // counting up, so show the seconds that have actually completed
     return -value_ms / MSEC_IN_SEC * MSEC_IN_SEC;
@@ -133,7 +133,7 @@ static int64_t prv_display_of(int64_t value_ms) {
 // Get the timer value as the digits show it
 // A split is only ever taken counting up, so its held reading rounds the way counting up does
 int64_t timer_get_display_ms(void) {
-  return prv_display_of(split_active ? -split_value_ms : prv_signed_value_ms());
+  return timer_display_of_ms(split_active ? -split_value_ms : prv_signed_value_ms());
 }
 
 // Get the displayed value divided into time parts

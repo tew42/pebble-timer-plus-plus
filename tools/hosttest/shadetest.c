@@ -5,6 +5,9 @@
 // configopts.h), and pins what the palettes draw, so a change to the table cannot quietly make
 // two surfaces one.
 #include "settings.c"
+// settings.c rounds as timer.c does, by calling it; timer.c reads a clock which nothing here needs
+uint64_t epoch(void) { return 0; }
+#include "timer.c"
 #include "configopts.h"
 
 static int failures = 0;

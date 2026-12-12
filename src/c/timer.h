@@ -17,6 +17,11 @@
 //! @return The displayed value in milliseconds, always a whole number of seconds
 int64_t timer_get_display_ms(void);
 
+//! Round a value to the second the digits would show it as, by the rule above
+//! @param value_ms Time remaining while counting down, or the negated time run while counting up
+//! @return The displayed value in milliseconds, never negative
+int64_t timer_display_of_ms(int64_t value_ms);
+
 //! Get the displayed value divided into time parts
 //! This decomposes the number the digits show, not the one behind them: a value whose rounding
 //! carries it into the next place has already put that place on the screen, and a field the user

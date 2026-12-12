@@ -19,6 +19,7 @@ uint64_t epoch(void) { return fake_now_ms; }
 
 #include "configopts.h"   // the page's own options, regenerated from config.json
 #include "settings.c"
+#include "timer.c" //< settings.c rounds as timer.c does, by calling it
 
 static int failures = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); failures++; } } while (0)
