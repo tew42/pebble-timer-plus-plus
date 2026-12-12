@@ -54,31 +54,19 @@ static int      s_accel_level     = 0;  // current doubling level
 static uint64_t s_last_sample_ms  = 0;
 
 // ---------------------------------------------------------------------------
-// Per-window config table
+// Window config
 //
-// Stores a (Window *, RotaryConfig) pair for each registered window.
-// On Touchdown, the top window is looked up and its config drives the gesture
-// until Liftoff — so pushing/popping windows mid-app just works.
+// The one registered window and its config. On Touchdown, the top window is
+// looked up and, if it is the registered one, its config drives the gesture
+// until Liftoff.
 // ---------------------------------------------------------------------------
 
-#define MAX_WINDOW_CONFIGS 8
-
-typedef struct {
-    Window      *window;
-    RotaryConfig config;
-} WindowConfigEntry;
-
-static WindowConfigEntry s_window_configs[MAX_WINDOW_CONFIGS];
-static int               s_window_config_count = 0;
+static Window      *s_window = NULL;  // NULL while no window is registered
+static RotaryConfig s_window_config;
 
 // Returns the config for the given window, or NULL if not registered.
 static RotaryConfig *prv_find_window_config(Window *window) {
-    for (int i = 0; i < s_window_config_count; i++) {
-        if (s_window_configs[i].window == window) {
-            return &s_window_configs[i].config;
-        }
-    }
-    return NULL;
+    return (s_window && s_window == window) ? &s_window_config : NULL;
 }
 
 // ---------------------------------------------------------------------------
@@ -338,21 +326,8 @@ static bool prv_swipe_completed(RotarySwipeDirection *direction) {
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-// Fires a single-segment custom vibe pattern of `ms` milliseconds.
-// Does nothing if ms == 0. Using vibes_enqueue_custom_pattern instead of
-// vibes_short_pulse gives precise control over intensity/duration.
-static void prv_vibe(uint32_t ms) {
-    if (ms == 0) return;
-    VibePattern pat = {
-        .durations    = &ms,
-        .num_segments = 1,
-    };
-    vibes_enqueue_custom_pattern(pat);
-}
-
 static void prv_fire_click(int direction) {
     s_click_count++;
-    prv_vibe(s_cfg.click_vibe_ms);
     if (s_cfg.on_click) {
         s_cfg.on_click(direction, s_click_count, s_cfg.context);
     }
@@ -566,11 +541,7 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
             if (hold_fired) {
                 // The hold has already done something; the liftoff which ends it means nothing.
             } else if (prv_swipe_completed(&direction)) {
-                // The haptic belongs to the callback, not to the recognition: on_swipe is
-                // documented optional, so an app which passed NULL has opted out of swipes and
-                // must not be buzzed for a gesture that does nothing.
                 if (s_cfg.on_swipe) {
-                    prv_vibe(s_cfg.swipe_vibe_ms);
                     s_cfg.on_swipe(direction, s_cfg.context);
                 }
             } else if (s_cfg.on_liftoff) {
@@ -599,8 +570,6 @@ RotaryConfig rotary_kit_default_config(void) {
         .center_y          = 130,
         .min_radius        = 40,
         .degrees_per_click = 30,
-        .click_vibe_ms     = 20,   // subtle — won't fatigue during fast scrolling
-        .swipe_vibe_ms     = 40,   // slightly longer — marks a committed gesture
         .accel_upshift_dps   = 150,
         .accel_downshift_dps = 120,
         .accel_max_level     = 2,
@@ -618,24 +587,20 @@ RotaryConfig rotary_kit_default_config(void) {
 
 void rotary_kit_set_window_config(Window *window, const RotaryConfig *config) {
     // Update if already registered.
-    for (int i = 0; i < s_window_config_count; i++) {
-        if (s_window_configs[i].window == window) {
-            s_window_configs[i].config = *config;
-            return;
-        }
-    }
-
-    // New registration.
-    if (s_window_config_count >= MAX_WINDOW_CONFIGS) {
-        APP_LOG(APP_LOG_LEVEL_ERROR,
-                "RotaryKit: MAX_WINDOW_CONFIGS (%d) reached — ignoring window",
-                MAX_WINDOW_CONFIGS);
+    if (s_window && s_window == window) {
+        s_window_config = *config;
         return;
     }
 
-    s_window_configs[s_window_config_count].window = window;
-    s_window_configs[s_window_config_count].config = *config;
-    s_window_config_count++;
+    // New registration, one window at a time.
+    if (s_window) {
+        APP_LOG(APP_LOG_LEVEL_ERROR,
+                "RotaryKit: another window is registered — ignoring window");
+        return;
+    }
+
+    s_window        = window;
+    s_window_config = *config;
 
     // Subscribe to the touch service on the first registration.
     if (!s_active) {
@@ -651,19 +616,12 @@ void rotary_kit_set_window_config(Window *window, const RotaryConfig *config) {
 }
 
 void rotary_kit_clear_window_config(Window *window) {
-    for (int i = 0; i < s_window_config_count; i++) {
-        if (s_window_configs[i].window == window) {
-            // Shift remaining entries down.
-            for (int j = i; j < s_window_config_count - 1; j++) {
-                s_window_configs[j] = s_window_configs[j + 1];
-            }
-            s_window_config_count--;
-            break;
-        }
+    if (s_window == window) {
+        s_window = NULL;
     }
 
-    // Unsubscribe when the last window is removed.
-    if (s_window_config_count == 0 && s_active) {
+    // Unsubscribe when the window is removed.
+    if (!s_window && s_active) {
         touch_service_unsubscribe();
         s_active             = false;
         s_finger_down        = false;
@@ -678,10 +636,6 @@ void rotary_kit_clear_window_config(Window *window) {
         s_last_threshold_hd = 0;
         APP_LOG(APP_LOG_LEVEL_INFO, "RotaryKit: touch service unsubscribed");
     }
-}
-
-bool rotary_kit_is_active(void) {
-    return s_active;
 }
 
 bool rotary_kit_in_progress(void) {

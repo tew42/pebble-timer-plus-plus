@@ -674,9 +674,8 @@ static void on_swipe(RotarySwipeDirection direction, void *context) {
     return; // up and down are not bound, so they are silent as well as inert
   }
   // A swipe has no travel or click to feel, so it gets the one pulse the buttons do not need: the
-  // system's own short pulse, which is felt where a custom 40 ms one was not. Fired from here
-  // rather than by RotaryKit's swipe_vibe_ms, which cannot know that this app acts on two
-  // directions out of the four and would buzz for the two it ignores.
+  // system's own short pulse, which is felt where a custom 40 ms one was not. Fired from here,
+  // after the direction check, so the two directions this app ignores do not buzz.
   vibes_short_pulse();
   if (direction == RotarySwipeDirection_Right) {
     prv_back_retreat();
@@ -728,8 +727,6 @@ static void prv_rotary_register(Window *window) {
   // wheel is worth 15 seconds taken slowly, 30 faster and 60 flat out. A minute of seconds is one
   // turn at the top of the range, which is the number worth having on a clock.
   cfg.degrees_per_click = 24;
-  cfg.click_vibe_ms = 0; //< detents are silent; a spin would otherwise buzz continuously
-  cfg.swipe_vibe_ms = 0; //< on_swipe pulses for itself, for the one direction it acts on
   cfg.on_click = on_click;
   cfg.on_hold = on_hold;
   cfg.on_swipe = on_swipe;

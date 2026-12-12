@@ -11,12 +11,15 @@
 //   - Acceleration follows the speed of a turn rather than its accumulated distance, and is
 //     scoped to the gesture rather than to a timeout.
 //   - The center tap is replaced by a hold, which reports a hint and a cancel as well as firing.
+//   - What this app does not use is gone: the vibration on detents and swipes (click_vibe_ms,
+//     swipe_vibe_ms), rotary_kit_is_active(), and the table of up to eight windows' configs, of
+//     which one is now held.
 //
 // Usage:
-//   1. Call rotary_kit_set_window_config() when creating each window.
+//   1. Call rotary_kit_set_window_config() when creating the window.
 //   2. Call rotary_kit_clear_window_config() when destroying it.
-//   That's it — RotaryKit owns the touch subscription and automatically routes
-//   events to whichever window is on top of the stack.
+//   That's it — RotaryKit owns the touch subscription and routes events to the
+//   window while it is on top of the stack.
 
 #pragma once
 #include <pebble.h>
@@ -117,14 +120,6 @@ typedef struct {
     uint32_t hold_hint_ms;  // still this long to report Hint (default: 150)
     int16_t  hold_slop_px;  // movement from the touchdown point which cancels it (default: 10)
 
-    // --- Haptics ---
-    // Duration in milliseconds for the vibration pulse on each event.
-    // Set to 0 to disable vibration entirely for that event.
-    // Default: 20ms for clicks (subtle), 40ms for swipes (slightly more distinct).
-    // Maximum: 10000ms (Pebble VibePattern limit).
-    uint32_t click_vibe_ms;   // pulse duration per rotation detent  (default: 20)
-    uint32_t swipe_vibe_ms;   // pulse duration on swipe fire        (default: 40)
-
     // --- Callbacks ---
     RotaryClickCallback   on_click;    // Required
     RotaryLiftoffCallback on_liftoff;  // Optional — pass NULL
@@ -146,17 +141,14 @@ RotaryConfig rotary_kit_default_config(void);
 // Register a gesture config for a specific window.
 // Call from your window's .load handler (or before pushing it onto the stack).
 // RotaryKit subscribes to the touch service automatically on the first registration.
-// Up to MAX_WINDOW_CONFIGS (8) windows may be registered simultaneously.
+// One window may be registered at a time; another is ignored until it is cleared.
 void rotary_kit_set_window_config(Window *window, const RotaryConfig *config);
 
 // Remove the gesture config for a window.
 // Call from your window's .unload handler.
-// RotaryKit unsubscribes from the touch service automatically when the last
+// RotaryKit unsubscribes from the touch service automatically when the
 // window is removed.
 void rotary_kit_clear_window_config(Window *window);
-
-// Returns true if RotaryKit is currently subscribed to the touch service.
-bool rotary_kit_is_active(void);
 
 // Returns true while a finger is on the screen, from Touchdown until Liftoff.
 // A gesture is only classified when the finger lifts, so anything which must not happen
