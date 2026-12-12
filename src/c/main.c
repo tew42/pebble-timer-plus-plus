@@ -398,8 +398,8 @@ static void prv_step_selected_field(int direction) {
   }
 }
 
-// Up click handler
-static void prv_up_click_handler(ClickRecognizerRef recognizer, void *ctx) {
+// Up and down, which differ only in the direction they step
+static void prv_up_down_click(ClickRecognizerRef recognizer, int direction) {
   prv_idle_seen();
   // the press which stops the buzzing does nothing else
   if (prv_silence_alert()) {
@@ -415,14 +415,19 @@ static void prv_up_click_handler(ClickRecognizerRef recognizer, void *ctx) {
     layer_mark_dirty(main_data.layer);
     return;
   }
-  prv_step_selected_field(1);
+  prv_step_selected_field(direction);
   // refresh, then animate: the bounce is computed from the laid-out rects and the field it is
   // aimed at, so it has to be asked for after the layout has taken the press into account
   drawing_update();
   if (!click_recognizer_is_repeating(recognizer)) {
-    drawing_start_bounce_animation(true);
+    drawing_start_bounce_animation(direction > 0);
   }
   layer_mark_dirty(main_data.layer);
+}
+
+// Up click handler
+static void prv_up_click_handler(ClickRecognizerRef recognizer, void *ctx) {
+  prv_up_down_click(recognizer, 1);
 }
 
 // Advance the select action, shared by the button and the touch screen
@@ -536,28 +541,7 @@ static void prv_select_long_click_handler(ClickRecognizerRef recognizer, void *c
 
 // Down click handler
 static void prv_down_click_handler(ClickRecognizerRef recognizer, void *ctx) {
-  prv_idle_seen();
-  // the press which stops the buzzing does nothing else
-  if (prv_silence_alert()) {
-    layer_mark_dirty(main_data.layer);
-    return;
-  }
-  if (prv_alarm_held()) {
-    return; // the overrun under a held alert is not a stopwatch, so there is nothing to reveal
-  }
-  if (!timer_is_paused()) {
-    prv_reveal_exact_time();
-    drawing_update();
-    layer_mark_dirty(main_data.layer);
-    return;
-  }
-  prv_step_selected_field(-1);
-  // as prv_up_click_handler: the layout first, then the bounce over the top of it
-  drawing_update();
-  if (!click_recognizer_is_repeating(recognizer)) {
-    drawing_start_bounce_animation(false);
-  }
-  layer_mark_dirty(main_data.layer);
+  prv_up_down_click(recognizer, -1);
 }
 
 // Click configuration provider
