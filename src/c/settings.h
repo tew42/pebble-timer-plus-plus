@@ -20,9 +20,9 @@
 #define SETTINGS_NEVER 255
 
 //! Smallest thresholds the configuration page may select.
-//! Nothing checks these against src/pkjs/config.json, so they must be kept in step with the
-//! options it offers by hand: an option below these is silently rejected on arrival, leaving a
-//! setting the configuration page offers but the watch ignores.
+//! The host tests hold these to the options src/pkjs/config.json offers: an option below these
+//! would be silently rejected on arrival, leaving a setting the configuration page offers but the
+//! watch ignores.
 #define SETTINGS_TEN_SECOND_MIN_SEC 20
 #define SETTINGS_MINUTE_MIN_MIN 1
 //! Largest thresholds the configuration page may select
