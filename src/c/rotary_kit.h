@@ -12,8 +12,8 @@
 //     scoped to the gesture rather than to a timeout.
 //   - The center tap is replaced by a hold, which reports a hint and a cancel as well as firing.
 //   - What this app does not use is gone: the vibration on detents and swipes (click_vibe_ms,
-//     swipe_vibe_ms), rotary_kit_is_active(), and the table of up to eight windows' configs, of
-//     which one is now held.
+//     swipe_vibe_ms), on_liftoff, rotary_kit_is_active(), and the table of up to eight windows'
+//     configs, of which one is now held.
 //
 // Usage:
 //   1. Call rotary_kit_set_window_config() when creating the window.
@@ -33,13 +33,6 @@
 //   click_num: 1-based count of clicks fired in the current drag gesture
 typedef void (*RotaryClickCallback)(int direction, int click_num, void *context);
 
-// Fired on liftoff for any gesture which was neither a swipe nor a completed hold (optional).
-// Despite the name this is not only reported after a rotation: a gesture which moved on the wheel
-// without reaching a single detent arrives here too, with total_clicks zero.
-//   total_clicks : total click-events fired during this gesture
-//   total_degrees: total absolute rotation in degrees (always positive)
-typedef void (*RotaryLiftoffCallback)(int total_clicks, int total_degrees, void *context);
-
 // Stages of a hold: a finger placed in the dead-zone center and kept still.
 //
 // The platform has no long-press recognizer, so this is built here. It is the one gesture which
@@ -52,7 +45,7 @@ typedef void (*RotaryLiftoffCallback)(int total_clicks, int total_degrees, void 
 // touchdown: starting the hint immediately flashes it on every gesture which merely begins near
 // the middle, since a swipe is gone again within a few frames. Cancel only ever follows a Hint,
 // so a caller which does nothing until Hint has nothing to undo. Fire is terminal, and is not
-// followed by Cancel or by on_liftoff.
+// followed by Cancel.
 typedef enum {
     RotaryHoldEvent_Hint   = 0, // still long enough to be worth showing; the hold has not fired
     RotaryHoldEvent_Fire   = 1, // held the distance
@@ -122,7 +115,6 @@ typedef struct {
 
     // --- Callbacks ---
     RotaryClickCallback   on_click;    // Required
-    RotaryLiftoffCallback on_liftoff;  // Optional — pass NULL
     RotaryHoldCallback    on_hold;     // Optional — pass NULL
     RotarySwipeCallback   on_swipe;    // Optional — pass NULL
 
