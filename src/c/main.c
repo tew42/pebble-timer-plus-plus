@@ -49,7 +49,7 @@ static struct {
   bool peeking;            //< Whether the exact time is being shown at the user's asking
   AppTimer *instant_timer; //< The AppTimer which starts the stopwatch if nothing is pressed
   int64_t instant_ms;      //< The epoch the instant start window opened at, zero when closed
-  int64_t instant_seen_ms; //< The epoch of the last press inside the window, or its opening
+  int64_t instant_seen_ms; //< The epoch of the last press inside the window, zero before any
   AppTimer *idle_timer;    //< The AppTimer which closes the app once it has been left alone
   int64_t input_ms;        //< The epoch of the last press, which the five minutes are measured from
 } main_data;
@@ -157,20 +157,24 @@ static void prv_instant_close(void) {
   main_data.instant_seen_ms = 0;
 }
 
-// Get the credit a start would be given now: the time since the window opened, with the pause
-// since the last press capped at the window. Capped because the first press keeps the credit alive
-// with nothing left to end it: without a cap, pressing up and coming back ten minutes later would
-// credit ten minutes. Before any press this is the wait so far, capped at the window.
+// Get the credit a start would be given now
+// Before any press it is the wait so far, capped at the window, which is what the stopwatch the
+// wait starts is given. After one it is all the time since the window opened, for as long as the
+// presses come no more than the window apart. A longer pause ends it: the first press keeps the
+// credit alive with nothing left to end it, and pressing up and coming back ten minutes later
+// would otherwise credit ten minutes.
 int64_t main_instant_credit_ms(void) {
   uint32_t window_ms;
   if (!main_data.instant_ms || !settings_instant_start_ms(&window_ms)) {
     return 0;
   }
-  int64_t idle_ms = (int64_t)epoch() - main_data.instant_seen_ms;
-  if (idle_ms > (int64_t)window_ms) {
-    idle_ms = (int64_t)window_ms;
+  const int64_t now_ms = (int64_t)epoch();
+  int64_t credit_ms = now_ms - main_data.instant_ms;
+  if (!main_data.instant_seen_ms) {
+    credit_ms = (credit_ms < (int64_t)window_ms) ? credit_ms : (int64_t)window_ms;
+  } else if (now_ms - main_data.instant_seen_ms > (int64_t)window_ms) {
+    return 0;
   }
-  const int64_t credit_ms = (main_data.instant_seen_ms - main_data.instant_ms) + idle_ms;
   return (credit_ms > 0) ? credit_ms : 0;
 }
 
@@ -186,8 +190,8 @@ static void prv_instant_spend(void) {
 }
 
 // Stand the wait down, keeping the credit, because something has been pressed
-// A press after a pause longer than the window finds the credit lapsed, which is the stale case
-// the cap is there for, so the credit starts again from this press.
+// A press after a pause longer than the window closes the window instead: from there until the
+// next reset the app behaves as it does with instant start off.
 static void prv_instant_stand_down(void) {
   if (main_data.instant_timer) {
     app_timer_cancel(main_data.instant_timer);
@@ -198,8 +202,9 @@ static void prv_instant_stand_down(void) {
     return;
   }
   const int64_t now_ms = (int64_t)epoch();
-  if (now_ms - main_data.instant_seen_ms > (int64_t)window_ms) {
-    main_data.instant_ms = now_ms;
+  if (main_data.instant_seen_ms && now_ms - main_data.instant_seen_ms > (int64_t)window_ms) {
+    prv_instant_close();
+    return;
   }
   main_data.instant_seen_ms = now_ms;
 }
@@ -250,7 +255,6 @@ static void prv_instant_arm(void) {
     return; // there is something to resume, and opening the app to look at it must not start it
   }
   main_data.instant_ms = (int64_t)epoch();
-  main_data.instant_seen_ms = main_data.instant_ms;
   main_data.instant_timer = app_timer_register(window_ms, prv_instant_expire, NULL);
 }
 
@@ -632,7 +636,7 @@ static void prv_refresh_restart(void) {
 static void prv_settings_updated(void) {
   // a window which has been switched off closes at once, credit and all. A window whose length
   // changed is left alone: re-opening it would throw away the credit already standing, and the
-  // cap is read at the moment it is spent, so the new length applies to that much straight away.
+  // length is read whenever the credit is, so the new one applies straight away.
   uint32_t window_ms;
   if (!settings_instant_start_ms(&window_ms)) {
     prv_instant_close();

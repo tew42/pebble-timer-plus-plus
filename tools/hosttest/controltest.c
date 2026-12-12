@@ -55,7 +55,7 @@ static bool alarm_held(void) { return timer_is_alerting() && !settings_overrun_c
 // instant_tick() stands in for the callback firing: nothing else about it is different.
 static int64_t instant_ms;     // the epoch the window opened at, zero when it is closed
 static int64_t instant_due_ms; // the epoch the wait would fire at, zero when nothing is waiting
-static int64_t instant_seen_ms; // the epoch of the last press inside the window, or its opening
+static int64_t instant_seen_ms; // the epoch of the last press inside the window, zero before any
 
 static void instant_close(void) {
   instant_ms = 0;
@@ -65,9 +65,13 @@ static void instant_close(void) {
 static int64_t instant_credit_ms(void) {
   uint32_t window_ms;
   if (!instant_ms || !settings_instant_start_ms(&window_ms)) { return 0; }
-  int64_t idle_ms = (int64_t)epoch() - instant_seen_ms;
-  if (idle_ms > (int64_t)window_ms) { idle_ms = (int64_t)window_ms; }
-  const int64_t credit_ms = (instant_seen_ms - instant_ms) + idle_ms;
+  const int64_t now_ms = (int64_t)epoch();
+  int64_t credit_ms = now_ms - instant_ms;
+  if (!instant_seen_ms) {
+    credit_ms = (credit_ms < (int64_t)window_ms) ? credit_ms : (int64_t)window_ms;
+  } else if (now_ms - instant_seen_ms > (int64_t)window_ms) {
+    return 0;
+  }
   return (credit_ms > 0) ? credit_ms : 0;
 }
 static void instant_spend(void) {
@@ -75,13 +79,16 @@ static void instant_spend(void) {
   instant_close();
   if (credit_ms > 0) { timer_add_elapsed(credit_ms); }
 }
-// a press after a pause longer than the window finds the credit lapsed, and restarts it
+// a press after a pause longer than the window closes the window
 static void instant_stand_down(void) {
   instant_due_ms = 0;
   uint32_t window_ms;
   if (!instant_ms || !settings_instant_start_ms(&window_ms)) { return; }
   const int64_t now_ms = (int64_t)epoch();
-  if (now_ms - instant_seen_ms > (int64_t)window_ms) { instant_ms = now_ms; }
+  if (instant_seen_ms && now_ms - instant_seen_ms > (int64_t)window_ms) {
+    instant_close();
+    return;
+  }
   instant_seen_ms = now_ms;
 }
 static void instant_arm(void) {
@@ -90,7 +97,6 @@ static void instant_arm(void) {
   if (!settings_instant_start_ms(&window_ms)) { return; }
   if (!timer_is_paused() || timer_get_value_ms() != 0) { return; }
   instant_ms = (int64_t)epoch();
-  instant_seen_ms = instant_ms;
   instant_due_ms = instant_ms + (int64_t)window_ms;
 }
 // the wait firing: the same start select makes from the seconds field, credited
@@ -771,8 +777,8 @@ int main(void) {
   LAUNCH(true);
   CHECK(!instant_ms, "a wakeup should never open the window");
 
-  // the first press ends the wait and keeps the credit, and the credit lapses if it is left longer
-  // than the window: the press which comes back finds it starting again from nothing
+  // the first press ends the wait and keeps the credit, and the credit is gone once it is left
+  // longer than the window
   timer_reset();
   LAUNCH(false);
   fake_now_ms += 3000;
@@ -780,14 +786,14 @@ int main(void) {
   CHECK(!instant_due_ms && instant_ms, "the first press should end the wait, not the credit");
   fake_now_ms += 20000;
   CHECK(!instant_tick(), "nothing should start by itself once something has been pressed");
-  CHECK(instant_credit_ms() == 13000, "3s to the press and 10s capped after it, got %lldms",
+  CHECK(instant_credit_ms() == 0, "a 20s pause on a 10s window should leave no credit, got %lldms",
         (long long)instant_credit_ms());
-  press_select(); // to the seconds, 20s on: the credit lapsed and restarts here
+  press_select(); // to the seconds, 20s on: the window closes here
+  CHECK(!instant_ms, "the press after the pause should close the window");
   press_select(); // and go
   CHECK(!timer_is_paused() && timer_get_value_ms() == MSEC_IN_MIN,
         "a 1:00 timer started after a 20s pause on a 10s window should be uncredited, got %lldms",
         (long long)timer_get_value_ms());
-  CHECK(!instant_ms, "the credit should be spent");
   step("credited start");
 
   // a credit larger than the length needs no special case: the value crosses zero, which already
@@ -842,7 +848,8 @@ int main(void) {
   CHECK(!instant_ms && !instant_due_ms, "switching off should close the window");
   fake_now_ms += 60000;
   CHECK(!instant_tick(), "and nothing should be left waiting");
-  // while a change of length leaves a standing credit alone, and applies to the cap at once
+  // while a change of length leaves the window open, and the new length is the one a pause is
+  // held to at once
   settings_data.instant_start_sec = 15;
   timer_reset();
   LAUNCH(false);
@@ -850,8 +857,8 @@ int main(void) {
   fake_now_ms += 12000;
   settings_data.instant_start_sec = 5;
   instant_settings_updated();
-  CHECK(instant_ms, "a change of length should not throw the credit away");
-  CHECK(instant_credit_ms() == 5000, "the new cap should apply at once, got %lldms",
+  CHECK(instant_ms, "a change of length should not close the window");
+  CHECK(instant_credit_ms() == 0, "a 12s pause should be too long for the new 5s, got %lldms",
         (long long)instant_credit_ms());
   // Leaving the app must take the window with it. Nothing runs in the background -- a wakeup is
   // only ever scheduled for a running countdown -- but a stopwatch started behind the closing
@@ -912,34 +919,34 @@ int main(void) {
         "10:00 dialed over 43s should start 43s in, got %lldms",
         (long long)timer_get_value_ms());
   CHECK(!instant_ms, "the credit should be spent");
-  // a pause longer than the window lapses the credit, and only the time since the press which
-  // ends it is credited
+  // a pause longer than the window ends it: the window closes, and nothing after it is credited
   timer_reset();
   LAUNCH(false);
   fake_now_ms += 2000;
   press_up();
   fake_now_ms += 5001;
-  press_up(); // the credit restarts here
-  CHECK(instant_ms == (int64_t)fake_now_ms, "a press after 5.001s should restart the credit");
+  press_up();
+  CHECK(!instant_ms, "a press after 5.001s should close the window");
   fake_now_ms += 2000;
   press_select(); // to the seconds
   press_select(); // and go
-  CHECK(!timer_is_paused() && timer_get_value_ms() == 2 * MSEC_IN_MIN - 2000,
-        "2:00 started 2s after the lapse should be credited 2s, got %lldms",
+  CHECK(!timer_is_paused() && timer_get_value_ms() == 2 * MSEC_IN_MIN,
+        "2:00 started after the pause should not be credited, got %lldms",
         (long long)timer_get_value_ms());
-  // a pause of exactly the window does not lapse: only one strictly longer does
+  // a pause of exactly the window does not end it: only one strictly longer does
   timer_reset();
   LAUNCH(false);
-  const int64_t opened_ms = (int64_t)fake_now_ms;
+  fake_now_ms += 1000;
+  press_up();
   fake_now_ms += 5000;
-  press_up(); // exactly the window since the window opened
-  CHECK(instant_ms == opened_ms, "a pause of exactly the window should keep the credit");
-  CHECK(instant_credit_ms() == 5000, "and everything up to it is credited, got %lldms",
+  press_up(); // exactly the window since the last press
+  CHECK(instant_ms, "a pause of exactly the window should keep the window open");
+  CHECK(instant_credit_ms() == 6000, "and everything up to it is credited, got %lldms",
         (long long)instant_credit_ms());
   // a reset re-arms a fresh window, forgetting the credit dialing had run up
   fake_now_ms += 3000;
   hold_select();
-  CHECK(instant_ms == (int64_t)fake_now_ms && instant_seen_ms == instant_ms &&
+  CHECK(instant_ms == (int64_t)fake_now_ms && !instant_seen_ms &&
           instant_due_ms == (int64_t)fake_now_ms + 5000,
         "a reset should open a fresh window");
   CHECK(instant_credit_ms() == 0, "with nothing credited yet, got %lldms",
@@ -947,8 +954,8 @@ int main(void) {
 
   settings_data.instant_start_sec = SETTINGS_NEVER;
   #undef LAUNCH
-  printf("  ok: opens at rest at zero, closes on the first press, and the credit lapses after a "
-         "pause longer than the window\n");
+  printf("  ok: opens at rest at zero, closes on the first press, and a pause longer than the "
+         "window ends the credit\n");
 
   // The click wheel is up and down for setting the time, and nothing at all while it runs.
   printf("\nthe click wheel sets the time and nothing else:\n");
