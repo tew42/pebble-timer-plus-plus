@@ -1,14 +1,8 @@
 // @file text_render.c
 // @brief Text rendering library to draw LECO font
 //
-// Library to draw LECO font at any size as well as to calculate the
-// size of any string at a certain font size. Also allows to draw
-// some string at the largest size that will fit inside a certain rectangle.
-// All text in this library have half-size kerning on both sides of letters.
-//
 // @author Eric D. Phillips
-// @author Thomas Winkler (tew42) (placeholder glyph)
-// @bug No known bugs
+// @author Thomas Winkler (tew42)
 
 #include "text_render.h"
 #include "utility.h"
@@ -18,7 +12,6 @@
 // Font Data
 //
 
-// general dimensions
 static const int8_t LECO_MAX_POINTS = 14; //< Maximum number of points in a single character
 static const int8_t LECO_HEIGHT = 20;     //< Font size of raw character data
 static const int8_t LECO_KERNING = 4;     //< Spacing between characters
@@ -52,7 +45,7 @@ static const int8_t LECO_POINTS_Y[] = {
     +6,  +6,  +10, +10,                                                 // _
 };
 static const int8_t LECO_COLON_OFFSETS[] = {-4, 8};
-// offsets into point data for the start of every character padded with the count
+// where each character starts in the point data, then the total count
 static const uint8_t LECO_OFFSETS[] = {0, 10, 20, 34, 46, 56, 70, 82, 90, 104, 116, 120, 124};
 // width of each character; the placeholder keeps a digit's width so masking never reflows
 static const int8_t LECO_WIDTHS[] = {14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 4, 14};
@@ -62,7 +55,6 @@ static const uint8_t LECO_PLACEHOLDER_INDEX = 11;
 // Private Functions
 //
 
-// Obtain the character data index from the character value
 static uint8_t prv_get_character_index(char character) {
   if (character == TEXT_RENDER_PLACEHOLDER_CHAR) {
     return LECO_PLACEHOLDER_INDEX;
@@ -77,7 +69,6 @@ static void prv_gpath_draw_precise(GContext *ctx, GPath *path) {
   gpath_draw_outline(ctx, path);
 }
 
-// Draw a LECO character
 static void prv_draw_character(GContext *ctx, GPath *path, char character, int16_t font_size) {
   uint8_t char_idx = prv_get_character_index(character);
   uint8_t start_offset = LECO_OFFSETS[char_idx];
@@ -91,14 +82,13 @@ static void prv_draw_character(GContext *ctx, GPath *path, char character, int16
     path->points[ii].x = LECO_POINTS_X[idx] * font_size / LECO_HEIGHT;
     path->points[ii].y = LECO_POINTS_Y[idx] * font_size / LECO_HEIGHT;
   }
-  // calculate the next cursor position
   int16_t next_x = path->offset.x + LECO_WIDTHS[char_idx] * font_size / LECO_HEIGHT;
-  // offset to half the character and draw
+  // the points are centered, so draw from the middle of the character
   path->offset.x = (path->offset.x + next_x) / 2;
   if (character != ':') {
     prv_gpath_draw_precise(ctx, path);
   } else {
-    // colon needs special handling, draw the dot twice with different offsets
+    // a colon is its one dot drawn twice
     int16_t old_y = path->offset.y;
     path->offset.y = old_y + LECO_COLON_OFFSETS[0] * font_size / LECO_HEIGHT;
     prv_gpath_draw_precise(ctx, path);
@@ -106,15 +96,12 @@ static void prv_draw_character(GContext *ctx, GPath *path, char character, int16
     prv_gpath_draw_precise(ctx, path);
     path->offset.y = old_y;
   }
-  // restore the next cursor position
   path->offset.x = next_x;
 }
 
-// Draw the LECO font onto a drawing context at a certain font size
 static void prv_draw_text(GContext *ctx, char *buff, int16_t font_size, GPoint position) {
   const int16_t kerning = LECO_KERNING * font_size / LECO_HEIGHT;
   position.x += (kerning + 1) / 2; // Round up to offset truncation
-  // initialize the reusable graphics path
   GPoint point_data[LECO_MAX_POINTS];
   GPath path = (GPath){
       .points = point_data,
@@ -139,7 +126,6 @@ static int16_t prv_unscaled_text_width(char *buff) {
 // API Functions
 //
 
-// Gets the bounds of a certain text string at a certain font size
 GRect text_render_get_content_bounds(char *buff, int16_t font_size) {
   if (buff == NULL || buff[0] == '\0' || font_size == 0) {
     return GRectZero;
@@ -148,19 +134,16 @@ GRect text_render_get_content_bounds(char *buff, int16_t font_size) {
   return GRect(0, 0, total_width * font_size / LECO_HEIGHT, font_size);
 }
 
-// Gets the maximum font size of a certain text string within a certain bounds
 int16_t text_render_get_max_font_size(char *buff, GRect bounds) {
   if (buff == NULL || buff[0] == '\0' || bounds.size.w <= 0 || bounds.size.h <= 0) {
     return 0;
   }
-  // calculate the maximum font size which stays within this rectangle
   int16_t total_width = prv_unscaled_text_width(buff);
   int16_t font_size_w = LECO_HEIGHT * bounds.size.w / total_width;
   int16_t font_size_h = bounds.size.h;
   return (font_size_h < font_size_w) ? font_size_h : font_size_w;
 }
 
-// Renders the LECO font onto a drawing context at a certain font size
 void text_render_draw_text(GContext *ctx, char *buff, int16_t font_size, GPoint position) {
   if (buff == NULL || buff[0] == '\0' || font_size == 0) {
     return;
@@ -168,14 +151,12 @@ void text_render_draw_text(GContext *ctx, char *buff, int16_t font_size, GPoint 
   prv_draw_text(ctx, buff, font_size, position);
 }
 
-// Renders the LECO font at the largest possible size that will fit within a certain size rectangle
 void text_render_draw_scalable_text(GContext *ctx, char *buff, GRect bounds) {
   if (buff == NULL || buff[0] == '\0' || bounds.size.w <= 0 || bounds.size.h <= 0) {
     return;
   }
   const int16_t font_size = text_render_get_max_font_size(buff, bounds);
   const int16_t total_width = prv_unscaled_text_width(buff);
-  // center the text
   GPoint position;
   position.x = bounds.origin.x + (bounds.size.w - total_width * font_size / LECO_HEIGHT) / 2;
   position.y = bounds.origin.y + bounds.size.h / 2;

@@ -1,12 +1,7 @@
-# Record one platform's README sequence from a running emulator.
+# Record one platform's README sequence from an emulator set up by run_all.sh.
 # Run with pebble-tool's python: capture.py <platform> <outdir>
-# A sampler thread screendumps through the QEMU monitor as fast as it can and keeps only frames that
-# changed, each with the time it appeared; the main thread drives the buttons through pypkjs.
-#
-# The sequence is the one the earlier README animations showed, with a peek and a split added: dial
-# a minute and start it, count down coarsely to the live seconds, pause into editing, reset, then a
-# stopwatch with a split, and reset. Settings: 10-second updates above 40 s, minute updates above
-# 1 min, a green timer and a red stopwatch.
+# A sampler thread keeps each changed QEMU monitor screendump with the time it appeared; the main
+# thread drives the buttons through pypkjs.
 import json, os, socket, sys, threading, time
 from PIL import Image
 from libpebble2.communication import PebbleConnection

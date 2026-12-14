@@ -1,22 +1,5 @@
 // rotary_kit.h: RotaryKit, an iPod-style click wheel gesture library for Pebble
-// Drop rotary_kit.h + rotary_kit.c into your project and include this header.
-//
-// This copy has diverged from BrianEnders/pebble-rotary-kit upstream. What changed:
-//   - A swipe must be long, quick and straight enough, to the platform's own thresholds, as well
-//     as cross the dead zone.
-//   - Rotation stops for the rest of a gesture once the finger's radial movement outruns the arc
-//     it has traveled, so a swipe emits no detents.
-//   - The four-wedge region machinery is gone; direction comes from the displacement.
-//   - Acceleration follows the speed of a turn, and is scoped to the gesture.
-//   - The center tap is replaced by a hold, which reports a hint and a cancel as well as firing.
-//   - Removed: vibration on detents and swipes (click_vibe_ms, swipe_vibe_ms), on_liftoff,
-//     rotary_kit_is_active(), and the multi-window config table; one window's config is held.
-//
-// Usage:
-//   1. Call rotary_kit_set_window_config() when creating the window.
-//   2. Call rotary_kit_clear_window_config() when destroying it.
-//   That's it: RotaryKit owns the touch subscription and routes events to the
-//   window while it is on top of the stack.
+// Forked from BrianEnders/pebble-rotary-kit.
 
 #pragma once
 #include <pebble.h>
@@ -25,26 +8,24 @@
 // Callback types
 // ---------------------------------------------------------------------------
 
-// Fired every time the wheel rotates enough for one "detent" click.
+// Fired for each detent of rotation.
 //   direction: +1 = clockwise (scroll down), -1 = counter-clockwise (scroll up)
 //   click_num: 1-based count of clicks fired in the current drag gesture
 typedef void (*RotaryClickCallback)(int direction, int click_num, void *context);
 
 // Stages of a hold: a finger placed in the dead-zone center and kept still.
-// Hint comes after hold_hint_ms rather than at touchdown, so a swipe merely starting near the
-// middle does not flash it. Cancel only ever follows a Hint. Fire is terminal, and is not
-// followed by Cancel.
+// Hint waits hold_hint_ms, so a swipe starting near the middle does not flash it. Cancel only
+// follows a Hint; Fire is terminal.
 typedef enum {
-    RotaryHoldEvent_Hint   = 0, // still long enough to be worth showing; the hold has not fired
-    RotaryHoldEvent_Fire   = 1, // held the distance
-    RotaryHoldEvent_Cancel = 2, // moved too far, or lifted early; only ever follows a Hint
+    RotaryHoldEvent_Hint   = 0, // still for hold_hint_ms
+    RotaryHoldEvent_Fire   = 1, // still for hold_ms
+    RotaryHoldEvent_Cancel = 2, // moved past hold_slop_px, or lifted early
 } RotaryHoldEvent;
 
 // Fired as a hold passes through the stages above.
 // (optional: pass NULL to skip, and no hold is tracked at all)
 typedef void (*RotaryHoldCallback)(RotaryHoldEvent event, void *context);
 
-// Direction reported by on_swipe.
 typedef enum {
     RotarySwipeDirection_Up    = 0,
     RotarySwipeDirection_Down  = 1,
@@ -52,13 +33,9 @@ typedef enum {
     RotarySwipeDirection_Right = 3,
 } RotarySwipeDirection;
 
-// Fired on liftoff when a swipe is recognized: a flick of at least 30px along its major axis,
-// completed within 300ms, whose minor-axis projection stayed within half the major axis, and
-// whose path passed through the dead zone. The last keeps swiping and turning apart, since the
-// straightness cone alone accepts an arc of up to about 53°, an ordinary nudge of the wheel.
-//
-//   direction: one of the four RotarySwipeDirection values, from the dominant axis of the
-//              displacement between touchdown and the last position update.
+// Fired on liftoff for a flick of at least 30px along its major axis, within 300ms, whose minor
+// axis stayed within half the major and whose path crossed the dead zone, telling it from a turn.
+//   direction: from the dominant axis of the displacement to the last position update
 // (optional: pass NULL to skip)
 typedef void (*RotarySwipeCallback)(RotarySwipeDirection direction, void *context);
 
@@ -75,21 +52,16 @@ typedef struct {
 
     // --- Sensitivity ---
     int16_t degrees_per_click;  // Degrees of arc per rotation detent (default: 30)
-                                //   Lower = more sensitive, higher = coarser
 
     // --- Acceleration ---
-    // The multiplier follows the speed of the turn, so slowing down restores fine control.
-    // Level L is entered at accel_upshift_dps << (L-1) and left again below
-    // accel_downshift_dps << (L-1). Every detent is still worth one step whatever the level.
-    // A new touchdown resets it.
-    // Set accel_upshift_dps to 0 to disable acceleration entirely.
+    // Level L doubles the detents per degree L times. It is entered at accel_upshift_dps << (L-1)
+    // and left below accel_downshift_dps << (L-1). A touchdown resets it; upshift 0 disables it.
     int16_t accel_upshift_dps;    // speed entering the next level, degrees/second (default: 150)
     int16_t accel_downshift_dps;  // speed leaving it again; lower, for hysteresis (default: 120)
     int8_t  accel_max_level;      // doubling cap: multiplier ≤ 2^n (default: 2 = 4×)
 
     // --- Hold ---
-    // A hold must start inside min_radius and stay within hold_slop_px of where it landed;
-    // contact which lands on the rim and wanders into the center arms nothing.
+    // A hold must land inside min_radius and stay within hold_slop_px of where it landed.
     uint32_t hold_ms;       // still this long to fire (default: 750, matching a long button press)
     uint32_t hold_hint_ms;  // still this long to report Hint (default: 150)
     int16_t  hold_slop_px;  // movement from the touchdown point which cancels it (default: 10)
@@ -107,20 +79,14 @@ typedef struct {
 // API
 // ---------------------------------------------------------------------------
 
-// Returns a RotaryConfig pre-filled with sensible defaults.
-// Override only the fields you care about before passing to rotary_kit_set_window_config().
+// Returns a RotaryConfig filled with the defaults above.
 RotaryConfig rotary_kit_default_config(void);
 
-// Register a gesture config for a specific window.
-// Call from your window's .load handler (or before pushing it onto the stack).
-// RotaryKit subscribes to the touch service automatically on the first registration.
-// One window may be registered at a time; another is ignored until it is cleared.
+// Register a gesture config for a window, from its .load handler or before pushing it.
+// One window at a time; another is ignored until it is cleared. The first subscribes to touch.
 void rotary_kit_set_window_config(Window *window, const RotaryConfig *config);
 
-// Remove the gesture config for a window.
-// Call from your window's .unload handler.
-// RotaryKit unsubscribes from the touch service automatically when the
-// window is removed.
+// Remove a window's gesture config, from its .unload handler; this unsubscribes from touch.
 void rotary_kit_clear_window_config(Window *window);
 
 // Returns true while a finger is on the screen, from Touchdown until Liftoff.

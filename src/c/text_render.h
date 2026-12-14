@@ -1,14 +1,10 @@
 //! @file text_render.h
 //! @brief Text rendering library to draw LECO font
 //!
-//! Library to draw LECO font at any size as well as to calculate the
-//! size of any string at a certain font size. Also allows to draw
-//! some string at the largest size that will fit inside a certain rectangle.
-//! All text in this library have half-size kerning on both sides of letters.
+//! Every character has half the kerning on each side.
 //!
 //! @author Eric D. Phillips
-//! @author Thomas Winkler (tew42) (placeholder glyph)
-//! @bug No known bugs
+//! @author Thomas Winkler (tew42)
 
 #pragma once
 #include <pebble.h>
@@ -16,26 +12,15 @@
 //! Character drawn as a digit's bottom bar, at a digit's width, in place of a hidden digit
 #define TEXT_RENDER_PLACEHOLDER_CHAR '_'
 
-//! Gets the bounds of a certain text string at a certain font size
-//! @param buff The text string to measure
-//! @param font_size The font size to measure the string at
+//! Gets the bounds of a string at a font size
 GRect text_render_get_content_bounds(char *buff, int16_t font_size);
 
-//! Gets the maximum font size of a certain text string within a certain bounds
-//! @param buff The text string to measure
-//! @param size The size of the bounds within which to measure the maximum size
+//! Gets the largest font size at which a string fits within bounds
 int16_t text_render_get_max_font_size(char *buff, GRect size);
 
 //! Renders the LECO font onto a drawing context at a certain font size
-//! The app itself draws through text_render_draw_scalable_text.
-//! @param ctx The GContext onto which to draw the text
-//! @param buff The text buffer to draw
-//! @param font_size The font size at which to draw the text
 //! @param position The left edge and vertical center of the text
 void text_render_draw_text(GContext *ctx, char *buff, int16_t font_size, GPoint position);
 
-//! Renders the LECO font at the largest possible size that will fit within a certain size rectangle
-//! @param ctx The GContext onto which to draw the text
-//! @param buff The text buffer to draw
-//! @param bounds The bounds within which to draw the text at maximum size
+//! Renders the LECO font centered in bounds, at the largest size that fits
 void text_render_draw_scalable_text(GContext *ctx, char *buff, GRect bounds);

@@ -1,10 +1,9 @@
 // rotary_kit.c: RotaryKit implementation
-// See rotary_kit.h for documentation.
 
 #include "rotary_kit.h"
 
 // ---------------------------------------------------------------------------
-// Internal state (all private to this translation unit)
+// Internal state
 // ---------------------------------------------------------------------------
 
 // Lookup table: atan in half-degrees for the first octant.
@@ -22,12 +21,8 @@ static bool s_active = false;
 // ---------------------------------------------------------------------------
 // Rotation acceleration
 //
-// The multiplier follows how fast the wheel is being turned. Speed is smoothed, since position
-// updates are irregular and one short interval alone reads as a spike, and the thresholds have
-// hysteresis so a turn near one cannot flap between two pitches.
-//
-// Configurable via RotaryConfig: accel_upshift_dps, accel_downshift_dps, accel_max_level.
-// Set accel_upshift_dps = 0 to disable.
+// Speed is smoothed, since position updates are irregular and one short interval alone reads as
+// a spike; the thresholds have hysteresis so a turn near one cannot flap between two pitches.
 // ---------------------------------------------------------------------------
 
 // Cap on the caller-supplied accel_max_level, since a shift outside [0, 31] is undefined
@@ -44,15 +39,12 @@ static uint64_t s_last_sample_ms  = 0;
 // ---------------------------------------------------------------------------
 // Window config
 //
-// The one registered window and its config. On Touchdown, the top window is
-// looked up and, if it is the registered one, its config drives the gesture
-// until Liftoff.
+// On Touchdown, if the top window is the registered one, its config drives the gesture.
 // ---------------------------------------------------------------------------
 
 static Window      *s_window = NULL;  // NULL while no window is registered
 static RotaryConfig s_window_config;
 
-// Returns the config for the given window, or NULL if not registered.
 static RotaryConfig *prv_find_window_config(Window *window) {
     return (s_window && s_window == window) ? &s_window_config : NULL;
 }
@@ -60,9 +52,7 @@ static RotaryConfig *prv_find_window_config(Window *window) {
 // ---------------------------------------------------------------------------
 // Swipe recognition
 //
-// A swipe is a fast, straight flick which crosses the middle of the wheel.
-//
-// The length, duration and straightness thresholds match the firmware's own swipe recognizer
+// The length, duration and straightness thresholds match the firmware's swipe recognizer
 // (applib/ui/recognizer/swipe.h and swipe.c). The path must also pass through the dead zone,
 // which keeps a brisk flick along the rim from reading as a swipe.
 // ---------------------------------------------------------------------------
@@ -92,7 +82,7 @@ static int32_t s_total_hd       = 0;
 static int     s_click_count    = 0;
 static bool    s_is_rotating    = false;
 static int32_t s_rot_radius     = 0;     // radius where rotation began, for the latch
-static int16_t s_last_threshold_hd = 0;  // pitch the part-detent below was banked at
+static int16_t s_last_threshold_hd = 0;  // pitch s_accumulated_hd was banked at
 static bool    s_translating    = false; // the latch has fired: this gesture is not a turn
 
 // Translation, measured from Touchdown.
@@ -420,8 +410,7 @@ static void prv_touch_handler(const TouchEvent *event, void *context) {
                 }
             }
 
-            // Started in the dead zone and has moved onto the wheel, so rotation begins from here
-            // rather than from the touchdown point.
+            // Started in the dead zone and has reached the wheel: rotation begins here.
             if (!s_is_rotating && on_wheel) {
                 s_is_rotating   = true;
                 s_last_angle_hd = prv_coords_to_angle_hd(event->x, event->y);

@@ -5,6 +5,5 @@ build
 node_modules
 scratch
 
-# Build output from the QuickTimer test suite carried on base/quick. It survives a switch back
-# to this line, where nothing else claims the path, so "git add -A" would sweep it into a commit.
+# QuickTimer test output from the base/quick branch
 test/run_test*

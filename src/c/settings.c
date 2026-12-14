@@ -1,53 +1,45 @@
 // @file settings.c
-// @brief User settings for reduced-frequency display updates
-//
-// Per-second updating is the baseline. Two coarser modes each switch on at a threshold and apply
-// at or above it.
+// @brief User settings from the Clay configuration page, cached in persistent storage
 //
 // @author Thomas Winkler (tew42)
 // @date September 3, 2026
-// @bugs No known bugs
 
 #include "settings.h"
 #include "timer.h"
 #include "utility.h"
 #include <pebble.h>
 
-// AppMessage buffers: one tuple in for every setting the configuration page sends, two out to ask
-// for them. A dictionary is a byte of header, then seven bytes of header and up to four of payload
-// per tuple. An inbound dictionary larger than the inbox is silently dropped whole, so
-// SETTINGS_PAGE_TUPLES must grow with the settings in config.json.
+// A dictionary is one byte, plus seven of header and up to four of payload per tuple. One too big
+// for the inbox is dropped silently, so SETTINGS_PAGE_TUPLES must count every setting the page
+// sends from src/pkjs/config.json.
 #define SETTINGS_PAGE_TUPLES 6
 #define SETTINGS_INBOX_SIZE (1 + SETTINGS_PAGE_TUPLES * (7 + 4))
 #define SETTINGS_OUTBOX_SIZE 32
 
-// Persistent storage
-// Versions from PERSIST_SETTINGS_VERSION_COMPATIBLE on have this same shape, so they are read and
-// migrated; any other mismatch discards what is stored
+// Versions from PERSIST_SETTINGS_VERSION_COMPATIBLE on share this layout and are migrated; any
+// other mismatch discards what is stored
 #define PERSIST_SETTINGS_VERSION 6
 #define PERSIST_SETTINGS_VERSION_COMPATIBLE 3
 #define PERSIST_SETTINGS_VERSION_KEY 91742
 #define PERSIST_SETTINGS_KEY 91743
 
-// How often the display refreshes at some timer value, over the half-open range of shown values
-// [low_ms, high_ms) that this cadence covers
+// A refresh step and the half-open range [low_ms, high_ms) of shown values it covers
 typedef struct {
-  uint32_t step_ms; //< Milliseconds between display refreshes
-  int64_t low_ms;   //< Below this shown value the cadence is finer, zero at the finest
-  int64_t high_ms;  //< At and above it the cadence is coarser, INT64_MAX at the coarsest
+  uint32_t step_ms; //< Between display refreshes
+  int64_t low_ms;   //< Zero for the finest cadence
+  int64_t high_ms;  //< INT64_MAX for the coarsest
 } Cadence;
 
-// Main data structure, cached verbatim in persistent storage
+// Persisted verbatim, so a layout change needs a new PERSIST_SETTINGS_VERSION
 typedef struct {
-  uint8_t ten_second_above_sec; //< Update every ten seconds above this many seconds, or NEVER
-  uint8_t minute_above_min;     //< Update every minute above this many minutes, or NEVER
-  uint8_t instant_start_sec;    //< Instant start window in seconds, or NEVER for off
+  uint8_t ten_second_above_sec; //< Ten-second updates from this many seconds, or SETTINGS_NEVER
+  uint8_t minute_above_min;     //< Minute updates from this many minutes, or SETTINGS_NEVER
+  uint8_t instant_start_sec;    //< Instant start window in seconds, or SETTINGS_NEVER
   uint8_t overrun_chrono;       //< Whether a timer run past zero carries on as a stopwatch
-  uint32_t timer_rgb;           //< Accent color while counting down
-  uint32_t chrono_rgb;          //< Accent color while counting up
+  uint32_t timer_rgb;           //< Accent while counting down, 0xRRGGBB
+  uint32_t chrono_rgb;          //< Accent while counting up, 0xRRGGBB
 } Settings;
-// the overrun toggle is off only for a fresh install; prv_persist_read turns it on for an install
-// from before the toggle
+// overrun is off for a fresh install; prv_persist_read turns it on for older installs
 static Settings settings_data = {
     .ten_second_above_sec = SETTINGS_NEVER,
     .minute_above_min = SETTINGS_NEVER,
@@ -57,18 +49,16 @@ static Settings settings_data = {
     .chrono_rgb = SETTINGS_CHRONO_RGB_DEFAULT,
 };
 
-// Called when new settings arrive from the phone
 static void (*settings_on_change)(void) = NULL;
 
-// Asking the phone for the settings on every launch, and how many tries to give it
-// The page's own push on closing is lost if the app is not running then.
+// The settings are requested on every launch: the page's push on closing is lost if the app is
+// not running then.
 #define SETTINGS_REQUEST_RETRIES 3
 #define SETTINGS_REQUEST_RETRY_MS 1000
 static AppTimer *request_timer = NULL;
 static uint8_t requests_left = 0;
 
-// Whether AppMessage is actually open. Opening can fail for want of memory, and then it is the
-// open which has to be retried, not the request.
+// Opening AppMessage can fail for want of memory, so a retry may have to open it first
 static bool channel_open = false;
 
 static void prv_open_channel(void) {
@@ -91,8 +81,7 @@ static void prv_retry_request(void *data) {
 }
 
 // Give the request another try, if there is one left; after that the stored settings stay
-// Called both from the outbox-failed handler and where AppMessage refuses a message outright,
-// which it reports only in a return value.
+// Also called where AppMessage refuses a message outright, which it reports only by return value.
 static void prv_schedule_retry(void) {
   if (request_timer || requests_left == 0) {
     return;
@@ -149,8 +138,6 @@ static Cadence prv_cadence(int64_t value_ms) {
   return (Cadence){.step_ms = MSEC_IN_SEC, .low_ms = 0, .high_ms = finest_high_ms};
 }
 
-// Whether two settings hold the same values
-// Field by field, since memcmp would also compare any padding in Settings
 static bool prv_settings_equal(const Settings *a, const Settings *b) {
   return a->ten_second_above_sec == b->ten_second_above_sec &&
          a->minute_above_min == b->minute_above_min &&
@@ -172,7 +159,6 @@ static uint8_t prv_validate(int32_t value, uint8_t min, uint8_t max, uint8_t cur
   return current;
 }
 
-// Save the settings to persistent storage
 static void prv_persist_store(void) {
   persist_write_data(PERSIST_SETTINGS_KEY, &settings_data, sizeof(settings_data));
   persist_write_int(PERSIST_SETTINGS_VERSION_KEY, PERSIST_SETTINGS_VERSION);
@@ -184,9 +170,8 @@ static void prv_persist_read(void) {
   const bool migrating =
       (version >= PERSIST_SETTINGS_VERSION_COMPATIBLE && version < PERSIST_SETTINGS_VERSION);
   if (version != PERSIST_SETTINGS_VERSION && !migrating) {
-    // Nothing readable is stored. Older settings or a stored timer mean an install from before the
-    // overrun toggle, which keeps the stopwatch. Stored at once: this launch's own stored timer
-    // would make a fresh install look old on the next launch.
+    // Older settings or a stored timer mean an install from before the overrun toggle, which
+    // keeps the stopwatch. Stored now, as this launch's timer would make a fresh install look old.
     if (persist_exists(PERSIST_SETTINGS_VERSION_KEY) || persist_exists(TIMER_PERSIST_VERSION_KEY)) {
       settings_data.overrun_chrono = 1;
     }
@@ -195,12 +180,11 @@ static void prv_persist_read(void) {
   }
   Settings stored = settings_data;
   persist_read_data(PERSIST_SETTINGS_KEY, &stored, sizeof(stored));
-  // an older version's fourth byte was never the toggle; those installs keep the stopwatch
+  // in older versions the fourth byte is not the toggle; those installs keep the stopwatch
   if (migrating) {
     stored.overrun_chrono = 1;
   }
-  // validate on the way out as well as the way in, so no stored value can put a coarse update
-  // mode below its floor
+  // validated as on arrival, so no stored value can put a coarse update mode below its floor
   settings_data.ten_second_above_sec =
       prv_validate(stored.ten_second_above_sec, SETTINGS_TEN_SECOND_MIN_SEC,
                    SETTINGS_TEN_SECOND_MAX_SEC, settings_data.ten_second_above_sec);
@@ -215,22 +199,19 @@ static void prv_persist_read(void) {
   // any 24 bit value names a color; GColorFromHEX quantizes whatever it is handed
   settings_data.timer_rgb = stored.timer_rgb & 0xFFFFFF;
   settings_data.chrono_rgb = stored.chrono_rgb & 0xFFFFFF;
-  // stored under this version at once, so the update is read this way only once
+  // store under the current version, so the migration runs only once
   if (migrating) {
     prv_persist_store();
   }
 }
 
 // Read a tuple as an integer, whichever way the configuration page serialized it
-// Clay sends select values as strings unless the item sets "serializeValueAs": "integer".
-// An integer is packed into the narrowest field that holds it, so its width comes from the length,
-// which is only meaningful once the type is known to be an integer.
-// @param value Where to put the integer, written only when this returns true
-// @return True if the tuple holds something which can be read as an integer
+// Clay sends a select as a string unless it sets "serializeValueAs": "integer".
+// @return True if the tuple held an integer, in which case value was written
 static bool prv_tuple_int(const Tuple *tuple, int32_t *value) {
   if (tuple->type == TUPLE_CSTRING) {
     if (tuple->length == 0) {
-      return false; // no bytes at all, so not even a terminator to stop atoi
+      return false; // no terminator for atoi to stop at
     }
     (*value) = atoi(tuple->value->cstring);
     return true;
@@ -250,7 +231,7 @@ static bool prv_tuple_int(const Tuple *tuple, int32_t *value) {
     (*value) = is_signed ? tuple->value->int32 : (int32_t)tuple->value->uint32;
     return true;
   default:
-    return false; // an integer is one, two or four bytes wide; anything else is not one
+    return false; // an integer is one, two or four bytes wide
   }
 }
 
@@ -258,7 +239,6 @@ static bool prv_tuple_int(const Tuple *tuple, int32_t *value) {
 // Callbacks
 //
 
-// New settings received from the phone
 static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) {
   const Settings previous = settings_data;
   int32_t value;
@@ -284,8 +264,7 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
   if (tuple && prv_tuple_int(tuple, &value)) {
     settings_data.overrun_chrono = prv_validate_switch(value, settings_data.overrun_chrono);
   }
-  // the color settings are only offered on color hardware, so a watch which cannot use them never
-  // sends them and keeps whatever is stored
+  // the page offers colors only on color watches; elsewhere the stored ones stay
   tuple = dict_find(iter, MESSAGE_KEY_timerColor);
   if (tuple && prv_tuple_int(tuple, &value)) {
     settings_data.timer_rgb = (uint32_t)value & 0xFFFFFF;
@@ -307,7 +286,6 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
 // API Implementation
 //
 
-// Get the number of trailing seconds digits which should be replaced by the placeholder glyph
 uint8_t settings_masked_second_digits(int64_t value_ms) {
   const uint32_t step_ms = prv_cadence(value_ms).step_ms;
   if (step_ms >= MSEC_IN_MIN) {
@@ -316,7 +294,6 @@ uint8_t settings_masked_second_digits(int64_t value_ms) {
   return (step_ms > MSEC_IN_SEC) ? 1 : 0;
 }
 
-// Get the instant start window, which is also the largest credit a start will be given
 bool settings_instant_start_ms(uint32_t *window_ms) {
   if (settings_data.instant_start_sec == SETTINGS_NEVER) {
     return false;
@@ -325,9 +302,8 @@ bool settings_instant_start_ms(uint32_t *window_ms) {
   return true;
 }
 
-// The coarse accents and the band each is drawn with, as 0xRRGGBB
-// Each band was picked by hand for its accent. The order settles ties in
-// tools/hosttest/gen_palette.js.
+// The coarse accents and the band each is drawn with, as 0xRRGGBB, bands picked by hand
+// Must match PAIRS in tools/hosttest/gen_palette.js, whose order settles ties.
 static const uint32_t COARSE_PAIRS[][2] = {
     {0x00AAAA, 0x005555}, {0x00FF00, 0x005500}, {0x5555FF, 0x0000FF}, {0xAA5555, 0xAA0000},
     {0x55AA55, 0x005500}, {0xAA55AA, 0x550055}, {0xAAAA00, 0x555500}, {0xFF5500, 0xAA0000},
@@ -337,10 +313,8 @@ static const uint32_t COARSE_PAIRS[][2] = {
     {0x55AAFF, 0x0055AA}, {0xAA00FF, 0x5500AA}, {0xFF55FF, 0x550055}, {0xFFAA55, 0xAA5500},
 };
 
-// Which of COARSE_PAIRS each of the 64 colors becomes in coarse mode, indexed by the color's
-// two-bit channels as rrggbb
-// The nearest accent by hue first and lightness second, black and white taking the default
-// green. Generated by tools/hosttest/gen_palette.js; must match COARSE_MOVES in src/pkjs/index.js.
+// Which of COARSE_PAIRS each of the 64 colors becomes, indexed by its two-bit channels as rrggbb
+// Generated by tools/hosttest/gen_palette.js; must match COARSE_MOVES in src/pkjs/index.js.
 static const uint8_t COARSE_MOVES[64] = {
     1, 10, 10, 2, 13, 0, 10, 2, 13, 4, 0, 11, 1, 1, 1, 15,      // red 00
     3, 18, 10, 2, 4, 10, 10, 2, 13, 4, 15, 20, 19, 19, 1, 15,   // red 55
@@ -348,24 +322,20 @@ static const uint8_t COARSE_MOVES[64] = {
     9, 9, 14, 8, 7, 9, 16, 22, 17, 23, 9, 22, 6, 6, 17, 1,      // red ff
 };
 
-// Get whether a timer run past zero carries on as a stopwatch
 bool settings_overrun_chrono(void) { return settings_data.overrun_chrono; }
 
-// Get the stored accent for one of the two counting directions as the watch draws it
-// Channels are Pebble's two-bit levels, taken from the top of each byte as GColorFromHEX does
+// Index of a stored accent among the 64 colors, as rrggbb, quantized as GColorFromHEX does
 static uint8_t prv_accent_index(bool chrono) {
   const uint32_t rgb = chrono ? settings_data.chrono_rgb : settings_data.timer_rgb;
   return (uint8_t)(((rgb >> 18) & 0x30) | ((rgb >> 12) & 0x0C) | ((rgb >> 6) & 0x03));
 }
 
-// Get whether either coarse update mode is switched on
 bool settings_coarse(void) {
   return settings_data.ten_second_above_sec != SETTINGS_NEVER ||
          settings_data.minute_above_min != SETTINGS_NEVER;
 }
 
-// Get the accent color for one of the two counting directions, moved into the palette in force
-// Must match accentFor in src/pkjs/index.js.
+// Must match accentFor in src/pkjs/index.js
 uint32_t settings_accent_rgb(bool chrono) {
   const uint8_t index = prv_accent_index(chrono);
   if (settings_coarse()) {
@@ -378,15 +348,12 @@ uint32_t settings_accent_rgb(bool chrono) {
          (uint32_t)(index & 3) * 0x55;
 }
 
-// Get the band color for one of the two counting directions in coarse mode
 uint32_t settings_band_rgb(bool chrono) {
   return COARSE_PAIRS[COARSE_MOVES[prv_accent_index(chrono)]][1];
 }
 
-// Get how long the display holds each frame at a certain timer value
 uint32_t settings_refresh_step_ms(int64_t value_ms) { return prv_cadence(value_ms).step_ms; }
 
-// Get how long until the display next needs refreshing
 // Works on the value as the digits show it, so the wake lands on the instant the shown time changes
 uint32_t settings_next_refresh_ms(int64_t value_ms, bool counting_up) {
   const int64_t display_ms = timer_display_of_ms(counting_up ? -value_ms : value_ms);
@@ -412,7 +379,6 @@ uint32_t settings_next_refresh_ms(int64_t value_ms, bool counting_up) {
   return (uint32_t)to_change_ms;
 }
 
-// Load the settings and open AppMessage to receive updates from the phone
 void settings_initialize(void (*on_change)(void)) {
   settings_on_change = on_change;
   prv_persist_read();
@@ -423,7 +389,6 @@ void settings_initialize(void (*on_change)(void)) {
   prv_request_settings();
 }
 
-// Stop receiving settings updates
 void settings_terminate(void) {
   // a retry left running would call back into a module which has stopped listening
   if (request_timer) {

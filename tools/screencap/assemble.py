@@ -2,26 +2,21 @@
 # assemble.py <recording dir> <out dir> <name> clock=DIR,DIR,...
 # clock= names every recording that shares the GIF timeline (this one included).
 #
-# The emulator dims the display as its backlight times out, by one factor on every channel; the
-# frames are otherwise exact GColor8, so each is scaled back by its white level and snapped to the
-# four channel levels, which recovers the framebuffer the app drew. A square screen is a round one,
-# and is masked to its circle.
+# The backlight fade scales every channel by one factor, so each frame is scaled back by its white
+# level and snapped to GColor8's four levels. A square screen is round, so it is masked to a circle.
 #
-# Timing: every recording is cut into the same events, each a burst of frames no more than
-# BURST_GAP apart (a press answered, a coarse step, a second ticking over). Event by event, all the
-# GIFs start at the same moment: the event gets the longest burst any watch needs, each watch plays
-# its own frames at their real offsets and holds the last, and then the state holds for a set time,
-# chosen by the press the event follows. A footer that changes on its own (the clock reaching the
-# next minute) is not an event; it changes inside the hold it falls in, at the same fraction.
+# Every recording is cut into the same events, bursts of frames at most BURST_GAP apart. An event
+# starts at the same moment on every GIF, lasts the longest burst, then holds for a time set by the
+# press it follows. A footer-only change is no event; it keeps its fraction of the hold it is in.
 import json, sys
 from PIL import Image, ImageChops, ImageDraw
 
-HOLD = 0.6          # every state not named below
+HOLD = 0.6          # seconds, for every state not named below
 HOLD_COARSE = 1.0   # 1:__, 0:5_ and the 0:4_ either side of the peek
 HOLD_PEEK = 1.2
 HOLD_SPLIT = 1.2
 BURST_GAP = 0.2
-# The capture script's button presses, in seconds from its start
+# capture.py's button presses, in seconds from its start
 PRESSES = [(3.1, 'up'), (4.2, 'select'), (5.3, 'start timer'), (19.6, 'peek'), (29.9, 'pause'),
            (31.6, 'reset'), (34.2, 'select'), (35.3, 'start stopwatch'), (38.1, 'split'),
            (39.9, 'release'), (41.4, 'reset')]
@@ -66,10 +61,8 @@ def footer_only(a, b):
 
 def visible(d):
     """The frames a recording shows: [image, when it appeared, recorded index, footer only].
-    Identical frames are merged, and so is one the fade alone produced: a step of the fade can
-    catch the emulator with part of the screen dimmed differently, which is gone again by the next
-    sample, so a frame that comes with a change of white level and does not last into the next one
-    is passed over."""
+    Repeats are dropped, as is a frame with a new white level that the next does not keep: a fade
+    step caught with part of the screen dimmed differently."""
     times = json.load(open(d + '/frames.json'))['times']
     raw = [Image.open('%s/f%04d.png' % (d, i)).convert('RGB') for i in range(len(times))]
     white = [max(e[1] for e in img.getextrema()) for img in raw]
@@ -131,13 +124,11 @@ def gif_time(d, t):
     return starts[k] + windows[k] + holds[k] * (t - end) / (until - end)
 
 frames = recs[src]
-# GIF delays are whole centiseconds, so the boundaries are rounded rather than each delay, which
-# would let the rounding pile up
+# GIF delays are whole centiseconds; rounding the boundaries keeps the error from piling up
 edges = [0] + [round(100 * gif_time(src, t)) for _, t, _, _ in frames[1:]] + [round(100 * total)]
 durations = [10 * (b - a) for a, b in zip(edges, edges[1:])]
-# browsers show a frame shorter than 20 ms for about 100 ms, and the shortest ones are the screen
-# caught mid-redraw anyway, so each is folded into the frame after it, which then starts in its
-# place; an event's start never moves, and the last frame of a burst carries its hold
+# browsers show a frame under 20 ms for about 100 ms, and those are mid-redraw anyway, so each is
+# folded into the next frame, which starts in its place
 kept, kept_durations, carry = [], [], 0
 for frame, duration in zip(frames, durations):
     if duration < 20 and kept:

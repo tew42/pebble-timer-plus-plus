@@ -1,14 +1,9 @@
 // @file animation.c
-// @brief The app's animations, on the firmware's animation service
-//
-// PropertyAnimation does the interpolating, the easing and the frame scheduling. An animated
-// value is named by its pointer and carries one animation at a time, so starting a move cancels
-// whatever the value was doing.
+// @brief Animated values on PropertyAnimation, one animation per value, named by its pointer
 //
 // @author Eric D. Phillips
-// @author Thomas Winkler (tew42) (moved onto the firmware's animation service)
+// @author Thomas Winkler (tew42)
 // @date September 1, 2015
-// @bugs No known bugs
 
 #include "animation.h"
 #include <string.h>
@@ -17,7 +12,6 @@
 // the two bounce displacements and the shake. A new animated value must be added here.
 #define ANI_SLOT_COUNT 11
 
-// What one animated value is running
 typedef struct {
   void *target;    //< The value this slot belongs to, or NULL while the slot is unclaimed
   Animation *anim; //< What is animating it, or NULL if nothing is
@@ -30,16 +24,14 @@ static Layer *ani_layer = NULL;           //< Marked dirty on every frame of eve
 // Private Functions
 //
 
-// Ask for a repaint. Guarded because layer_mark_dirty does not check for NULL, and a setter could
-// run before animation_initialize.
+// layer_mark_dirty does not check for NULL, and a setter could run before animation_initialize
 static void prv_refresh(void) {
   if (ani_layer) {
     layer_mark_dirty(ani_layer);
   }
 }
 
-// The subject of every animation here is the animated value itself. There are no getters, since
-// prv_set_endpoints supplies the endpoints.
+// Each animation's subject is the value itself; no getters, as prv_set_endpoints sets the ends
 static void prv_set_rect(void *subject, GRect value) {
   (*(GRect *)subject) = value;
   prv_refresh();
@@ -61,7 +53,7 @@ static const PropertyAnimationImplementation ani_int16_impl = {
     .accessors = {.setter = {.int16 = prv_set_int16}},
 };
 
-// Find the slot a value animates in, claiming a free one if this is its first
+// Find the value's slot, or a free one for its first animation
 static AniSlot *prv_slot_for(void *target) {
   AniSlot *spare = NULL;
   for (uint8_t ii = 0; ii < ANI_SLOT_COUNT; ii++) {
@@ -73,14 +65,13 @@ static AniSlot *prv_slot_for(void *target) {
     }
   }
   if (!spare) {
-    // the value still arrives, without traveling; ASSERT would crash the app
+    // not fatal: the value still arrives, without traveling
     APP_LOG(APP_LOG_LEVEL_ERROR, "out of animation slots; raise ANI_SLOT_COUNT");
   }
   return spare;
 }
 
-// Let go of an animation's handle once it has stopped, however it stopped
-// A scheduled animation destroys itself when it ends, unscheduling included, so nothing is freed.
+// A scheduled animation destroys itself when it ends, unscheduling included, so nothing is freed
 static void prv_stopped(Animation *animation, bool finished, void *context) {
   AniSlot *slot = (AniSlot *)context;
   if (slot->anim == animation) {
@@ -88,9 +79,8 @@ static void prv_stopped(Animation *animation, bool finished, void *context) {
   }
 }
 
-// Cancel whatever a slot is running
-// The slot must be cleared here, not left to prv_stopped: the handler does not run for an animation
-// still waiting out its delay. Unscheduling a handle which has already ended is a safe no-op.
+// Clear the slot here: prv_stopped does not run for an animation still waiting out its delay.
+// Unscheduling a handle which has already ended is a safe no-op.
 static void prv_slot_cancel(AniSlot *slot) {
   if (slot->anim) {
     animation_unschedule(slot->anim);
@@ -98,8 +88,8 @@ static void prv_slot_cancel(AniSlot *slot) {
   slot->anim = NULL;
 }
 
-// Hand a value its new animation, in place of whatever it was running
-// False when it could not be scheduled, leaving the caller to put the value in place directly
+// Run a value's new animation in place of its old one
+// False when it could not be scheduled, leaving the caller to put the value in place
 static bool prv_slot_schedule(void *target, Animation *animation) {
   AniSlot *slot = prv_slot_for(target);
   if (!slot) {
@@ -111,7 +101,6 @@ static bool prv_slot_schedule(void *target, Animation *animation) {
   slot->anim = animation;
   animation_set_handlers(animation, (AnimationHandlers){.stopped = prv_stopped}, slot);
   if (!animation_schedule(animation)) {
-    // a refused animation must not stay in the slot
     animation_destroy(animation);
     slot->anim = NULL;
     return false;
@@ -119,24 +108,22 @@ static bool prv_slot_schedule(void *target, Animation *animation) {
   return true;
 }
 
-// Settle an animation's endpoints, which create() cannot do for a custom implementation
-// create() picks the value type by comparing the update function with the firmware's own, and an
-// app's pointer is a trampoline which never matches, so the endpoints stay 0xff-filled.
-// property_animation_from() and _to() copy the given size regardless of type.
+// create() leaves the endpoints 0xff-filled: it fills them only via a getter and a firmware update
+// function it recognizes, which an app's trampoline pointer never is. from() and to() copy by size.
 static bool prv_set_endpoints(PropertyAnimation *prop, void *from, void *to, size_t size) {
   return property_animation_from(prop, from, size, true) &&
          property_animation_to(prop, to, size, true);
 }
 
-// Put a value where it belongs without traveling, for when there is nothing to travel with
+// Place a value without animating, when no animation could be made
 static void prv_arrive(void *target, const void *to, size_t size) {
   animation_stop(target);
   memcpy(target, to, size);
   prv_refresh();
 }
 
-// Build one leg of an int16 animation, which is the whole of a plain move and half of a bounce
-// A NULL `from` starts the leg wherever the value is at the moment it is built
+// Build one int16 leg: a whole move, or part of a bounce or shake
+// A NULL `from` starts the leg where the value is when it is built.
 static Animation *prv_int16_leg(int16_t *target, int16_t *from, int16_t to, uint32_t duration,
                                 AnimationCurve curve) {
   PropertyAnimation *prop = property_animation_create(&ani_int16_impl, target, NULL, NULL);
@@ -154,7 +141,7 @@ static Animation *prv_int16_leg(int16_t *target, int16_t *from, int16_t to, uint
   return animation;
 }
 
-// Build a rect animation, which always travels from wherever the rect happens to be
+// Build a rect animation from wherever the rect is now
 static Animation *prv_rect_leg(GRect *target, GRect to, uint32_t duration, AnimationCurve curve) {
   PropertyAnimation *prop = property_animation_create(&ani_rect_impl, target, NULL, NULL);
   if (!prop) {
@@ -175,7 +162,6 @@ static Animation *prv_rect_leg(GRect *target, GRect to, uint32_t duration, Anima
 // API Functions
 //
 
-// Move a GRect to where it belongs, replacing whatever was moving it
 void animation_rect_start(GRect *target, GRect to, uint32_t duration, AnimationCurve curve) {
   Animation *animation = prv_rect_leg(target, to, duration, curve);
   if (!animation || !prv_slot_schedule(target, animation)) {
@@ -183,7 +169,6 @@ void animation_rect_start(GRect *target, GRect to, uint32_t duration, AnimationC
   }
 }
 
-// Move an integer to a new value, replacing whatever was moving it
 void animation_int16_start(int16_t *target, int16_t to, uint32_t duration, AnimationCurve curve) {
   Animation *animation = prv_int16_leg(target, NULL, to, duration, curve);
   if (!animation || !prv_slot_schedule(target, animation)) {
@@ -191,14 +176,13 @@ void animation_int16_start(int16_t *target, int16_t to, uint32_t duration, Anima
   }
 }
 
-// Send an integer out to a value and back to zero, as a single animation
 void animation_int16_bounce(int16_t *target, int16_t peak, uint32_t out_ms, uint32_t back_ms,
                             uint32_t delay_ms) {
   Animation *out = prv_int16_leg(target, NULL, peak, out_ms, AnimationCurveEaseIn);
   Animation *back = prv_int16_leg(target, &peak, 0, back_ms, AnimationCurveEaseOut);
   Animation *bounce = (out && back) ? animation_sequence_create(out, back, NULL) : NULL;
   if (!bounce) {
-    // a bounce ends where it started, so one which cannot run has simply already finished
+    // a bounce which cannot run lands where it would end
     if (out) {
       animation_destroy(out);
     }
@@ -216,7 +200,6 @@ void animation_int16_bounce(int16_t *target, int16_t peak, uint32_t out_ms, uint
   }
 }
 
-// Swing an integer to either side of zero and back, as a single animation
 void animation_int16_shake(int16_t *target, int16_t amplitude, uint32_t leg_ms) {
   int16_t left = -amplitude;
   Animation *out = prv_int16_leg(target, NULL, amplitude, leg_ms, AnimationCurveEaseOut);
@@ -225,7 +208,7 @@ void animation_int16_shake(int16_t *target, int16_t amplitude, uint32_t leg_ms) 
   Animation *shake =
       (out && across && back) ? animation_sequence_create(out, across, back, NULL) : NULL;
   if (!shake || !prv_slot_schedule(target, shake)) {
-    // a shake ends where it started, so one which cannot run has already finished
+    // a shake which cannot run lands where it would end
     if (!shake) {
       if (out) {
         animation_destroy(out);
@@ -242,7 +225,6 @@ void animation_int16_shake(int16_t *target, int16_t amplitude, uint32_t leg_ms) 
   }
 }
 
-// Cancel whatever is animating a value, by its pointer
 void animation_stop(void *target) {
   for (uint8_t ii = 0; ii < ANI_SLOT_COUNT; ii++) {
     if (ani_slots[ii].target == target) {
@@ -251,14 +233,11 @@ void animation_stop(void *target) {
   }
 }
 
-// Cancel every animation this app started
-// Not animation_unschedule_all(), which would also cancel the system's window transition as the
-// app closes
+// Only this app's own: the system's closing window transition must keep running
 void animation_stop_all(void) {
   for (uint8_t ii = 0; ii < ANI_SLOT_COUNT; ii++) {
     prv_slot_cancel(&ani_slots[ii]);
   }
 }
 
-// Point the animations at the layer they refresh as they run
 void animation_initialize(Layer *layer) { ani_layer = layer; }
