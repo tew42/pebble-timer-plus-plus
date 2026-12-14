@@ -10,6 +10,7 @@
 
 var Clay = require('@rebble/clay');
 var clayConfig = require('./config.json');
+var hexColors = require('pebble-clay-color');
 
 // Answer the watch when it asks for the settings, which it does every time it starts. Clay only
 // sends them when the configuration page closes, and that send is lost if the app is not running.
@@ -113,68 +114,6 @@ var clay = new Clay(clayConfig, function() {
         });
     }
 
-    // Draw the swatches as hexagons, edged in black, and mark the one picked
-    // Each hexagon is scaled up by the width of its edge, so neighbors' edges overlap into a single
-    // line. The hexagon clips Clay's selection shadow, so the pick gets a dot instead; !important
-    // because Clay sets an inline background shorthand on each swatch.
-    var HEX_CLASS = "hex-map";
-    function addHexStyle() {
-        if (document.getElementById(HEX_CLASS)) {
-            return;
-        }
-        var hexagon = "polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%)";
-        var ring = "polygon(evenodd, 50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%, 50% 0, " +
-                   "50% 7.4%, 7.4% 28.7%, 7.4% 71.3%, 50% 92.6%, 92.6% 71.3%, 92.6% 28.7%, 50% 7.4%)";
-        var style = document.createElement("style");
-        style.id = HEX_CLASS;
-        style.textContent =
-            "." + HEX_CLASS + " .color-box[data-value]{position:relative;transform:scale(1.08);" +
-            "-webkit-clip-path:" + hexagon + ";clip-path:" + hexagon + "}" +
-            "." + HEX_CLASS + " .color-box[data-value]::after{content:'';position:absolute;top:0;right:0;" +
-            "bottom:0;left:0;background:#000;-webkit-clip-path:" + ring + ";clip-path:" + ring +
-            "}" +
-            "." + HEX_CLASS + " .color-box.selected{box-shadow:none;background-image:" +
-            "radial-gradient(circle,#fff 0 14%,#000 14% 22%,transparent 22%) !important}";
-        document.head.appendChild(style);
-    }
-
-    // Lay a picker out like the SDK's color map, as interlocking hexagons
-    // config.json lays the map on a grid of half hexagons: each color has an empty cell after it,
-    // and alternate rows start half a hexagon in. Each swatch is widened over the gap after it, and
-    // a negative margin of a quarter hexagon stacks the rows three quarters of a hexagon apart.
-    // The other empty cells are set to that pitch, or the floats after them snag on them.
-    function shapePicker(picker) {
-        var cells = picker.querySelectorAll(".color-box");
-        if (!cells.length) {
-            return;
-        }
-        var width = 2 * parseFloat(cells[0].style.width);  // a hexagon, in % of the picker's width
-        var columns = Math.round(200 / width);
-        var rows = Math.round(cells.length / columns);
-        var hexHeight = width * 2 / Math.sqrt(3);  // also in % of the width
-        var pickerHeight = rows * hexHeight * 3 / 4 + hexHeight / 4;
-        picker.classList.add(HEX_CLASS);
-        for (var ii = 0; ii < cells.length; ii++) {
-            var box = cells[ii];
-            // a height in % is of the picker's height, a margin in % of its width
-            if (!box.getAttribute("data-value")) {
-                box.style.height = (hexHeight * 3 / 4 / pickerHeight * 100) + "%";
-                continue;
-            }
-            var gap = box.nextElementSibling;
-            if (gap && !gap.getAttribute("data-value")) {
-                gap.style.display = "none";
-            }
-            box.style.width = width + "%";
-            box.style.height = (hexHeight / pickerHeight * 100) + "%";
-            box.style.marginBottom = (-hexHeight / 4) + "%";
-        }
-        var wrap = picker.querySelector(".color-box-wrap");
-        if (wrap) {
-            wrap.style.paddingBottom = pickerHeight + "%";
-        }
-    }
-
     // Offer each picker only the colors the palette in force offers, and move a pick it does not
     // Swatches are only hidden, so switching palettes does not shuffle what is left.
     function applyPalette(pickers) {
@@ -207,10 +146,6 @@ var clay = new Clay(clayConfig, function() {
 
     clayConfig.on(clayConfig.EVENTS.AFTER_BUILD, function() {
         var pickers = colorPickers();
-        addHexStyle();
-        pickers.forEach(function(entry) {
-            shapePicker(entry.picker);
-        });
         // the overlap first, since it can switch a threshold the palette follows
         function followThresholds() {
             resolveThresholdOverlap();
@@ -225,3 +160,4 @@ var clay = new Clay(clayConfig, function() {
         });
     });
 });
+hexColors(clay);

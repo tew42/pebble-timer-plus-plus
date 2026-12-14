@@ -190,22 +190,9 @@ console.log('config.json options: 10s', TENS.join(','), '| min', MINS.join(','))
                 ' (Off=' + never + ', watch accepts ' + lo + '-' + hi + '), default Off');
 })();
 
-// The color map from the SDK's Color Picker Tool page in the Rebble developer docs, as each
-// hexagon's half-column on its row, top row first: what both pickers are laid out to follow.
-var SDK_MAP = [
-    [[5, 'aaff55'], [11, 'ffffaa'], [15, 'aaaaaa'], [17, 'ffffff']],
-    [[0, 'aaffaa'], [4, '55ff00'], [6, 'aaff00'], [12, 'ffff55'], [16, '000000'], [18, '555555']],
-    [[1, '55ff55'], [3, '00ff00'], [11, 'ffff00'], [13, 'ffaa55']],
-    [[2, '00ff55'], [4, '00aa00'], [6, '55aa00'], [8, 'aaaa55'], [10, 'aaaa00'], [12, 'ffaa00'], [14, 'ff5500'], [18, 'ffaaaa']],
-    [[1, '55ffaa'], [3, '00aa55'], [5, '55aa55'], [7, '005500'], [9, '555500'], [13, 'aa5500'], [15, 'ff0000'], [17, 'ff5555']],
-    [[2, '00ffaa'], [4, '00aaaa'], [6, '55aaaa'], [8, '005555'], [14, 'aa5555'], [16, 'ff0055']],
-    [[1, '55ffff'], [3, '00ffff'], [7, '0055aa'], [13, '550000'], [15, 'aa0000']],
-    [[0, 'aaffff'], [6, '00aaff'], [8, '0000aa'], [10, '000055'], [12, '550055'], [14, 'aa0055'], [16, 'ff00aa']],
-    [[5, '55aaff'], [7, '0000ff'], [9, '5500ff'], [11, '5500aa'], [13, 'aa00aa'], [15, 'ff00ff'], [17, 'ff55aa']],
-    [[6, '0055ff'], [8, '5555ff'], [10, '5555aa'], [12, 'aa00ff'], [14, 'aa55aa'], [16, 'ff55ff'], [18, 'ffaaff']],
-    [[9, 'aaaaff'], [13, 'aa55ff']]
-];
-var MAP_COLUMNS = 20;
+// Both pickers are laid out as pebble-clay-color's map of the 64 colors, whose own test holds it
+// to the SDK's.
+var LAYOUT = require(ROOT + '/node_modules/pebble-clay-color').LAYOUT;
 
 // The palettes' rules. Coarse mode offers the 24 accents palettes.json pairs with bands and
 // moves every other color as its table says; without it anything goes but black and white, which
@@ -237,44 +224,6 @@ var ALL64 = gen.ALL;
     if (ALL64.filter(function(hex) { return offered(hex, true); }).length !== 24) {
         fail('coarse mode does not leave exactly its 24 accents where they are');
     }
-    var layouts = ['timerColor', 'chronoColor'].map(function(key) { return itemFor(key).layout; });
-    if (JSON.stringify(layouts[0]) !== JSON.stringify(layouts[1])) {
-        fail('the two pickers are laid out differently');
-    }
-    var layout = layouts[0] || [];
-    if (layout.length !== SDK_MAP.length || layout.some(function(row) {
-        return row.length !== MAP_COLUMNS;
-    })) {
-        fail('the layout is not the map\'s ' + SDK_MAP.length + ' rows of ' + MAP_COLUMNS);
-        return;
-    }
-    // every hexagon where the map has it, offered if some palette offers it, and nothing anywhere
-    // else
-    var expected = SDK_MAP.map(function() {
-        var row = []; for (var i = 0; i < MAP_COLUMNS; i++) { row.push(false); } return row;
-    });
-    SDK_MAP.forEach(function(row, r) {
-        row.forEach(function(cell) {
-            var hex = cell[1];
-            expected[r][cell[0]] = (offered(hex, false) || offered(hex, true)) ? hex : false;
-        });
-    });
-    var placed = 0, coarse = 0;
-    layout.forEach(function(row, r) {
-        row.forEach(function(value, c) {
-            if (value !== expected[r][c]) {
-                fail('row ' + r + ', half-column ' + c + ' holds ' + value + ', the map has ' +
-                     expected[r][c]);
-            }
-            if (value) {
-                placed++;
-                coarse += offered(value, true) ? 1 : 0;
-            }
-        });
-    });
-    if (placed !== 62 || coarse !== 24) {
-        fail('placed ' + placed + ' colors, ' + coarse + ' for coarse mode; expected 62 and 24');
-    }
     ['timerColor', 'chronoColor'].forEach(function(key) {
         var hex = String(itemFor(key).defaultValue);
         if (!offered(hex, false) || !offered(hex, true)) {
@@ -282,8 +231,8 @@ var ALL64 = gen.ALL;
         }
     });
     if (!failures) {
-        console.log('both pickers follow the SDK color map: 62 placed, 24 in coarse mode, ' +
-                    'defaults in both, the table as gen_palette.js works it out');
+        console.log('24 colors in coarse mode, defaults in both palettes, the table as ' +
+                    'gen_palette.js works it out');
     }
 })();
 
@@ -303,7 +252,7 @@ function customFunction() {
     return new Function('return (' + src.slice(start, end) + ')')();
 }
 
-// A stand-in for the page's DOM, built out of the real layout in config.json.
+// A stand-in for the page's DOM, built out of the real layout.
 //
 // The picker code in the custom function reaches for the document, which Node has not got, so
 // the harness has to bring one. It is a stand-in and worth naming as such: it answers only the
@@ -313,8 +262,7 @@ function customFunction() {
 // with every hexagon measured in both palettes. This keeps the result from rotting.
 //
 // It builds what Clay's color component builds: every cell of the layout as a box with its width
-// set inline, colors carrying a data-value and gaps carrying none, inside the same wrappers, and
-// a head for the stylesheet the hexagons are cut by.
+// set inline, colors carrying a data-value and gaps carrying none, inside the same wrappers.
 function fakeDom() {
     function matches(node, selector) {
         var ok = true;
@@ -375,8 +323,7 @@ function fakeDom() {
         root.children.push(wrapOuter);
         return root;
     }
-    var pickers = {timerColor: picker(itemFor('timerColor').layout),
-                   chronoColor: picker(itemFor('chronoColor').layout)};
+    var pickers = {timerColor: picker(LAYOUT), chronoColor: picker(LAYOUT)};
     var head = element('head');
     var root = element('root');
     root.children = [head, pickers.timerColor, pickers.chronoColor];
@@ -493,74 +440,7 @@ if (customFn) {
     });
 }
 
-// Every swatch is a pointed hexagon where the map puts it, the rows interlocking as the SDK
-// page's do, and none carries a label
 if (customFn) {
-    var shaped = buildPage(customFn, {ten: NEVER, min: NEVER});
-    shaped.done();
-    var styles = shaped.dom.document.head.children;
-    var hexagon = 'clip-path:polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%)';
-    if (styles.length !== 1 ||
-        !['-webkit-' + hexagon, ';' + hexagon].every(function(rule) {
-            return styles[0].textContent.indexOf(rule) >= 0;
-        }) ||
-        !/\.color-box\.selected\{[^}]*radial-gradient/.test(styles[0].textContent) ||
-        !/\.color-box\[data-value\]::after\{[^}]*background:#000;[^}]*clip-path:polygon\(evenodd,/
-            .test(styles[0].textContent)) {
-        fail('expected one stylesheet cutting hexagons, edging them in black and marking the pick');
-    }
-    ['timerColor', 'chronoColor'].forEach(function(key) {
-        var picker = shaped.dom.pickers[key];
-        var cells = picker.querySelectorAll('.color-box');
-        var boxes = picker.querySelectorAll('.color-box[data-value]');
-        var wrap = picker.querySelector('.color-box-wrap');
-        if (picker.className.split(' ').indexOf('hex-map') < 0) {
-            fail(key + ': the picker is not marked for the hexagon stylesheet');
-        }
-        if (boxes.length !== 62 || cells.length !== 220 || !wrap) {
-            fail(key + ': ' + boxes.length + ' swatches in ' + cells.length + ' cells, expected 62 in 220');
-            return;
-        }
-        // in percent of the picker's width: a hexagon spans two of the 20 half-columns, is
-        // 2/sqrt(3) as tall as it is wide, and the 11 rows sit three quarters of that apart, with
-        // the last row's points below them
-        var hexWidth = 10, hexHeight = hexWidth * 2 / Math.sqrt(3);
-        var pickerHeight = parseFloat(wrap.style.paddingBottom);
-        var near = function(a, b) { return Math.abs(a - b) < 1e-9; };
-        if (!near(pickerHeight, 11 * hexHeight * 3 / 4 + hexHeight / 4)) {
-            fail(key + ': rows padded to ' + wrap.style.paddingBottom);
-        }
-        boxes.forEach(function(box) {
-            // a height in % is of the picker's height, a margin in % of its width
-            var height = parseFloat(box.style.height) * pickerHeight / 100;
-            if (!near(parseFloat(box.style.width), hexWidth) || !near(height, hexHeight) ||
-                !near(parseFloat(box.style.marginBottom), -hexHeight / 4)) {
-                fail(key + ': swatch ' + box.hex + ' is ' + box.style.width + ' by ' +
-                     box.style.height + ', margin ' + box.style.marginBottom);
-            }
-            var gap = box.nextElementSibling;
-            if (!gap || gap.getAttribute('data-value') || gap.style.display !== 'none') {
-                fail(key + ': the gap after ' + box.hex + ' is still taking up room');
-            }
-            if (box.textContent || box.title) {
-                fail(key + ': swatch ' + box.hex + ' is labeled "' + (box.textContent || box.title) + '"');
-            }
-        });
-        // and every empty cell is one row's pitch tall, so no float snags on one taller than a row
-        cells.filter(function(cell) { return !cell.getAttribute('data-value'); })
-            .forEach(function(cell, ii) {
-                if (!near(parseFloat(cell.style.height) * pickerHeight / 100, hexHeight * 3 / 4)) {
-                    fail(key + ': empty cell ' + ii + ' is ' + cell.style.height + ' tall');
-                }
-            });
-        if (picker.querySelectorAll('.description').length) {
-            fail(key + ': the picker carries a readout');
-        }
-    });
-    if (!failures) {
-        console.log('every swatch is an unlabeled hexagon, laid out as the SDK map\'s');
-    }
-
     // each palette offers exactly its colors, the others hidden but keeping their places
     [false, true].forEach(function(coarse) {
         var page = buildPage(customFn, {ten: NEVER, min: coarse ? 5 : NEVER});

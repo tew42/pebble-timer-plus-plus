@@ -2,6 +2,7 @@
     "author": "Thomas Winkler",
     "dependencies": {
         "@rebble/clay": "^1.1.0",
+        "pebble-clay-color": "https://github.com/tew42/pebble-clay-color/archive/caf1b97f9047aa165ac6f851f4caac092944e517.tar.gz",
         "pebble-scalable": "^2.2.0"
     },
     "keywords": [
@@ -68,5 +69,5 @@
             "watchface": false
         }
     },
-    "version": "1.6.0"
+    "version": "1.6.1"
 }
