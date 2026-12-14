@@ -2,6 +2,7 @@
     "author": "Thomas Winkler",
     "dependencies": {
         "@rebble/clay": "^1.1.0",
+        "pebble-clay-color": "^1.0.0",
         "pebble-scalable": "^2.2.0"
     },
     "keywords": [

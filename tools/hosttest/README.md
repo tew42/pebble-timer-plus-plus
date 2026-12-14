@@ -31,7 +31,7 @@ Everything it builds is gitignored. A green run is every test plus a syntax pass
 | `convention` | `settings.c`'s refresh schedule against the labels it holds, the elapse flip and the thresholds, and against where `drawing.c`'s ring band starts |
 | `flicker` | `settings.c`'s refresh schedule: no frame after the first is held for under a second, under every cadence the page offers |
 | `glyphtest`, `layouttest` | `text_render.c`'s glyphs and layout |
-| `jstest` | the Clay configuration page: its options against `settings.h`'s bounds, the pickers' layout against the SDK color map, the hexagons they are drawn as, each palette's colors, and the moves it makes |
+| `jstest` | the Clay configuration page: its options against `settings.h`'s bounds, each palette's colors, and the moves it makes (the hexagon map is pebble-clay-color's, tested there) |
 | `syntax.sh` | `main.c`, `drawing.c` and `animation.c` compiled for every platform, both sides of `PBL_TOUCH` |
 
 `palettes.json` lists coarse mode's 24 accents with their bands, and the accent each of the 64
